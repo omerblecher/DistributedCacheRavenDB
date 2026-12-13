@@ -77,7 +77,7 @@ None yet.
 
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
-| 261213-ml5 | Replace hardcoded magic numbers in src/DistributedCache/Protocol/MessageFraming.cs (header size 4, split into 1+3 bytes) with named constants | 2026-12-13 | pending | [261213-ml5-replace-hardcoded-magic-numbers-in-src-d](./quick/261213-ml5-replace-hardcoded-magic-numbers-in-src-d/) |
+| 261213-ml5 | Replace hardcoded magic numbers in src/DistributedCache/Protocol/MessageFraming.cs (header size 4, split into 1+3 bytes) with named constants | 2026-12-13 | 0bd90b1 | [261213-ml5-replace-hardcoded-magic-numbers-in-src-d](./quick/261213-ml5-replace-hardcoded-magic-numbers-in-src-d/) |
 
 ## Deferred Items
 
