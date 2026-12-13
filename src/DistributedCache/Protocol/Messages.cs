@@ -23,7 +23,12 @@ public enum ResponseStatus
     Ok,
     NotFound,
     NotCaughtUp,
-    Error
+    Error,
+
+    // D-14: additive -- appended last so existing ordinals stay stable. Returned by a Replica
+    // for a Set/Del request: this node does not accept writes, retry the same request against
+    // the Primary. The connection stays open; this is not a fatal error for the connection.
+    NotPrimary
 }
 
 /// <summary>
