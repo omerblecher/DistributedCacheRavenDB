@@ -1,0 +1,294 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Threading.Channels;
+using DistributedCache.Protocol;
+using DistributedCache.Storage;
+
+namespace DistributedCache.Networking;
+
+/// <summary>
+/// A single node's TCP listener: one accept loop, one <see cref="KeyValueStore"/>, parameterized
+/// by role (<see cref="IsPrimary"/>) rather than split into separate Primary/Replica types -- the
+/// only behavioral difference in this phase is the one-line <c>Set</c>/<c>Del</c> &#8594;
+/// <see cref="ResponseStatus.NotPrimary"/> branch in <see cref="Handle"/>, so duplicating
+/// accept/reader/writer plumbing across two types would burn this project's line budget for no
+/// benefit (RESEARCH.md Pitfall 4). All three nodes in <see cref="Program"/> are three instances
+/// of this one type.
+///
+/// <para>
+/// Per connection: one reader task dispatches every request to its own task immediately (D-15 --
+/// never awaited before the next <c>ReadMessageAsync</c>, so requests pipeline), and exactly one
+/// writer task per connection drains a fan-in <see cref="Channel{CacheResponse}"/> to write
+/// responses back, possibly out of order (D-16). The channel is the only mechanism that makes
+/// this safe: a <see cref="NetworkStream"/> tolerates exactly one concurrent writer, and funneling
+/// every handler task's response through one channel with one dedicated reader enforces that
+/// (CLAUDE.md "What NOT to Use" -- concurrent writes to the same stream corrupt framing).
+/// </para>
+/// </summary>
+public sealed class NodeServer
+{
+    private readonly TcpListener _listener;
+    private readonly KeyValueStore _store;
+    private readonly bool _isPrimary;
+    private readonly CancellationTokenSource _cts = new();
+    private readonly List<TcpClient> _activeClients = new();
+    private readonly List<Task> _connectionTasks = new();
+    private readonly object _trackingLock = new();
+    private Task? _acceptLoopTask;
+
+    public NodeServer(bool isPrimary, KeyValueStore store, int port)
+    {
+        _isPrimary = isPrimary;
+        _store = store;
+        Port = port;
+        _listener = new TcpListener(IPAddress.Loopback, port);
+    }
+
+    public int Port { get; }
+
+    public bool IsPrimary => _isPrimary;
+
+    /// <summary>
+    /// Exposes this node's own store so tests can pre-seed a Replica directly (proving a Replica
+    /// GET reads its own store rather than a Primary-proxied value) and so Phase 3's replication
+    /// sender can reach it.
+    /// </summary>
+    public KeyValueStore Store => _store;
+
+    /// <summary>
+    /// Test-only deterministic seam (RESEARCH.md Pitfall 5 / Assumption A1): when set, awaited at
+    /// the top of each dispatched request's handler task, before routing. Lets a test gate one
+    /// in-flight request on a <see cref="TaskCompletionSource"/> it controls and prove out-of-order
+    /// responses without any <c>Task.Delay</c>/<c>Thread.Sleep</c>, which CLAUDE.md bans as test
+    /// synchronization. Default <c>null</c> -- production/bootstrap paths never set this.
+    /// </summary>
+    public Func<CacheRequest, CancellationToken, Task>? BeforeHandle { get; set; }
+
+    public void Start()
+    {
+        _listener.Start();
+        _acceptLoopTask = Task.Run(() => AcceptLoopAsync(_cts.Token));
+    }
+
+    private async Task AcceptLoopAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                TcpClient client;
+                try
+                {
+                    client = await _listener.AcceptTcpClientAsync(ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (ObjectDisposedException)
+                {
+                    break;
+                }
+                catch (SocketException)
+                {
+                    break;
+                }
+
+                lock (_trackingLock)
+                {
+                    _activeClients.Add(client);
+                }
+
+                var connectionTask = Task.Run(() => HandleConnectionAsync(client, ct), ct);
+
+                lock (_trackingLock)
+                {
+                    _connectionTasks.Add(connectionTask);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Normal shutdown.
+        }
+    }
+
+    private async Task HandleConnectionAsync(TcpClient client, CancellationToken ct)
+    {
+        using (client)
+        {
+            var stream = client.GetStream();
+
+            // Fan-in: many request-handler tasks (producers) write responses into this channel;
+            // exactly one writer task (below) reads from it and is the only code path that calls
+            // WriteMessageAsync on this connection's stream. SingleReader=true because only that
+            // one writer task ever reads; SingleWriter=false because every concurrently-dispatched
+            // request-handler task is itself a producer (RESEARCH.md Pitfall 3 -- the channel's
+            // "writer" and the socket's "writer" are not the same thing).
+            var responses = Channel.CreateUnbounded<CacheResponse>(
+                new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
+
+            var writerTask = Task.Run(async () =>
+            {
+                await foreach (var response in responses.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+                {
+                    await MessageFraming.WriteMessageAsync(stream, response, ct).ConfigureAwait(false);
+                }
+            }, ct);
+
+            try
+            {
+                while (true)
+                {
+                    CacheRequest? request;
+                    try
+                    {
+                        request = await MessageFraming.ReadMessageAsync<CacheRequest>(stream, ct).ConfigureAwait(false);
+                    }
+                    catch (EndOfStreamException)
+                    {
+                        break;
+                    }
+                    catch (IOException)
+                    {
+                        break;
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        break;
+                    }
+                    catch (ProtocolException)
+                    {
+                        break;
+                    }
+
+                    if (request is null)
+                    {
+                        break; // Clean EOF between messages -- peer closed, not an error.
+                    }
+
+                    // D-15: dispatch to its own task and immediately loop back to read the next
+                    // frame -- never await the handler here, or pipelining is lost.
+                    _ = Task.Run(async () =>
+                    {
+                        CacheResponse response;
+                        try
+                        {
+                            if (BeforeHandle is not null)
+                            {
+                                await BeforeHandle(request, ct).ConfigureAwait(false);
+                            }
+
+                            response = Handle(request);
+                        }
+                        catch (Exception)
+                        {
+                            // An unexpected exception in a fire-and-forget handler task must not
+                            // silently hang the caller awaiting this RequestId (D-16) -- every
+                            // request gets exactly one response.
+                            response = new CacheResponse(ResponseStatus.Error, null, 0, request.RequestId);
+                        }
+
+                        try
+                        {
+                            await responses.Writer.WriteAsync(response, ct).ConfigureAwait(false);
+                        }
+                        catch (ChannelClosedException)
+                        {
+                            // Connection already tearing down -- nothing to deliver to.
+                        }
+                    }, ct);
+                }
+            }
+            finally
+            {
+                responses.Writer.TryComplete();
+                try
+                {
+                    await writerTask.ConfigureAwait(false); // Flush already-queued responses.
+                }
+                catch (IOException)
+                {
+                    // Peer gone -- nothing more to do.
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Stream already closed -- nothing more to do.
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Op/role routing (RESEARCH.md Pattern 2). <see cref="Op.Get"/> is checked first and routed
+    /// straight to <see cref="KeyValueStore.TryGetEntry"/> -- it must never reach
+    /// <see cref="KeyValueStore.ApplyLocal"/>/<c>ApplyReplicated</c>, both of which throw
+    /// <see cref="ArgumentOutOfRangeException"/> for <see cref="Op.Get"/> by design (Phase 1 D-09).
+    /// Only after that branch returns does a Replica get rejected (D-13/D-14); only after both
+    /// branches return does a Primary's Set/Del reach <see cref="KeyValueStore.ApplyLocal"/>.
+    /// </summary>
+    private CacheResponse Handle(CacheRequest request)
+    {
+        if (request.Op == Op.Get)
+        {
+            return _store.TryGetEntry(request.Key, out var entry)
+                ? new CacheResponse(ResponseStatus.Ok, entry.Value, entry.Seq, request.RequestId)
+                : new CacheResponse(ResponseStatus.NotFound, null, 0, request.RequestId);
+        }
+
+        if (!_isPrimary)
+        {
+            // D-13/D-14: reject, keep the connection open, same RequestId.
+            return new CacheResponse(ResponseStatus.NotPrimary, null, 0, request.RequestId);
+        }
+
+        // PRIM-01: apply locally and ack with the assigned seq immediately -- no replica contact
+        // anywhere in this file; that code does not exist until Phase 3.
+        var seq = _store.ApplyLocal(request.Op, request.Key, request.Value);
+        return new CacheResponse(ResponseStatus.Ok, request.Value, seq, request.RequestId);
+    }
+
+    /// <summary>
+    /// Stops accepting new connections and closes tracked sockets so in-flight reads unblock.
+    /// Socket closure -- not token cancellation -- is what unblocks a pending
+    /// <c>ReadExactlyAsync</c>: cancelling a <see cref="NetworkStream"/> read via its
+    /// <see cref="CancellationToken"/> is documented to leave the socket in an unreliable state on
+    /// .NET 8 (RESEARCH.md Pitfall 2, <c>dotnet/runtime#107209</c>). This must genuinely release
+    /// the port: D-21's fixed-port test strategy would otherwise intermittently fail with
+    /// <c>AddressInUse</c> between sequential test classes.
+    /// </summary>
+    public async Task StopAsync(TimeSpan timeout)
+    {
+        _cts.Cancel();   // 1. Signal: stop accepting, let handler loops notice where they can.
+        _listener.Stop(); // 2. Unblocks the pending AcceptTcpClientAsync cleanly.
+
+        List<TcpClient> clientsSnapshot;
+        List<Task> tasksSnapshot;
+        lock (_trackingLock)
+        {
+            clientsSnapshot = new List<TcpClient>(_activeClients);
+            tasksSnapshot = new List<Task>(_connectionTasks);
+        }
+
+        foreach (var client in clientsSnapshot)
+        {
+            try
+            {
+                client.Close(); // 3. Force-unblocks each connection's pending read.
+            }
+            catch (ObjectDisposedException)
+            {
+                // Already closed -- fine.
+            }
+        }
+
+        if (_acceptLoopTask is not null)
+        {
+            tasksSnapshot.Add(_acceptLoopTask);
+        }
+
+        // 4. Best-effort bounded drain -- a take-home, not production; "do something reasonable
+        // and move on" per CONTEXT.md's explicit discretion on teardown ordering.
+        await Task.WhenAny(Task.WhenAll(tasksSnapshot), Task.Delay(timeout)).ConfigureAwait(false);
+    }
+}
