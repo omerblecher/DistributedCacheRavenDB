@@ -69,8 +69,8 @@ A correct, defensible 3-node cache that satisfies the assignment's stated guaran
 |----------|-----------|---------|
 | .NET 8 (LTS) over .NET 9 | Safest "current supported" choice, widest tooling support | Validated (Phase 1) — builds and tests clean on net8.0 |
 | xUnit over NUnit/MSTest | Most common in modern .NET, strong async support for TCP/concurrency tests | Validated (Phase 1) — 29 tests incl. a 3-row concurrency stress theory, all green |
-| Single-process/loopback topology over separate processes | Explicitly sanctioned shortcut; avoids non-graded process-orchestration code against a tight line budget; makes failure-injection (dropped/reconnected replica links) directly controllable in tests | — Pending (no sockets wired yet; Phase 2) |
-| Target lean ~400-600 lines over pushing toward the 1,500 ceiling | Assignment explicitly prefers defensible code over padded line count | On track — `src/` at 400 lines after Phase 1 of 6 |
+| Single-process/loopback topology over separate processes | Explicitly sanctioned shortcut; avoids non-graded process-orchestration code against a tight line budget; makes failure-injection (dropped/reconnected replica links) directly controllable in tests | Validated (Phase 2) — real `TcpListener`/`TcpClient` sockets wired across all 3 in-process nodes on fixed loopback ports; 39 tests pass over real sockets |
+| Target lean ~400-600 lines over pushing toward the 1,500 ceiling | Assignment explicitly prefers defensible code over padded line count | On track — `src/` at 940 lines after Phase 2 of 6 |
 | Lock-free `ConcurrentDictionary`/`Interlocked` store design | Avoids a lock that could later get accidentally held across socket I/O | Revised (Phase 1) — code review found a real visibility race between concurrent `ApplyLocal` callers; fixed with one narrow lock scoped to pure in-memory allocate+publish, never held across I/O. See `01-REVIEW.md` CR-01. |
 
 ## Evolution
@@ -91,4 +91,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-13 after Phase 1 completion*
+*Last updated: 2026-12-13 after Phase 2 completion*
