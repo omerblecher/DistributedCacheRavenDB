@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-13)
 Phase: 01 (wire-protocol-in-memory-store) — EXECUTING
 Plan: 1 of 2
 Status: Executing Phase 01
-Last activity: 2026-12-13 -- Phase 01 execution started
+Last activity: 2026-12-13 - Completed quick task 261213-ml5: Replace hardcoded magic numbers in MessageFraming.cs with named constants
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -72,6 +72,12 @@ None yet.
 
 - Phase 4 (Convergence & Reconnect) and Phase 5 (Read-Your-Writes) flagged by research as design-sensitive — consider a research-phase pass if the replay/snapshot choice or bounded-wait timeout shape isn't obvious when work starts
 - Deadline is Thursday 2026-12-17 (4 days from project start) — keep phase scope tight against the ~400-600 line target
+
+### Quick Tasks Completed
+
+| # | Description | Date | Commit | Directory |
+|---|-------------|------|--------|-----------|
+| 261213-ml5 | Replace hardcoded magic numbers in src/DistributedCache/Protocol/MessageFraming.cs (header size 4, split into 1+3 bytes) with named constants | 2026-12-13 | pending | [261213-ml5-replace-hardcoded-magic-numbers-in-src-d](./quick/261213-ml5-replace-hardcoded-magic-numbers-in-src-d/) |
 
 ## Deferred Items
 
