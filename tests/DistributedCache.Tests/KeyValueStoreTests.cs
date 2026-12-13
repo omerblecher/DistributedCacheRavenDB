@@ -93,4 +93,70 @@ public class KeyValueStoreTests
 
         Assert.Equal(seq, store.LastAppliedSeq);
     }
+
+    [Fact]
+    public void ApplyReplicated_OnFreshStore_AdoptsCallerSuppliedSeqAndPublishesEntry()
+    {
+        var store = new KeyValueStore();
+
+        var applied = store.ApplyReplicated(Op.Set, "k", "v", seq: 7);
+        var found = store.TryGetEntry("k", out var entry);
+
+        Assert.True(applied);
+        Assert.True(found);
+        Assert.Equal(new CacheEntry("v", 7), entry);
+        Assert.Equal(7, store.LastAppliedSeq);
+    }
+
+    [Fact]
+    public void ApplyReplicated_RedeliveringSameSeq_IsNoOpAndLeavesStateUnchanged()
+    {
+        var store = new KeyValueStore();
+        store.ApplyReplicated(Op.Set, "k", "v", seq: 7);
+
+        var appliedAgain = store.ApplyReplicated(Op.Set, "k", "v", seq: 7);
+        store.TryGetEntry("k", out var entry);
+
+        Assert.False(appliedAgain);
+        Assert.Equal(new CacheEntry("v", 7), entry);
+        Assert.Equal(7, store.LastAppliedSeq);
+    }
+
+    [Fact]
+    public void ApplyReplicated_RedeliveringAlreadyAppliedDel_IsNoOpForDelAlike()
+    {
+        var store = new KeyValueStore();
+        store.ApplyReplicated(Op.Set, "k", "v", seq: 5);
+        store.ApplyReplicated(Op.Del, "k", null, seq: 9);
+
+        var appliedAgain = store.ApplyReplicated(Op.Del, "k", null, seq: 9);
+        store.TryGetEntry("k", out var entry);
+
+        Assert.False(appliedAgain);
+        Assert.Null(entry.Value);
+        Assert.Equal(9, entry.Seq);
+        Assert.Equal(9, store.LastAppliedSeq);
+    }
+
+    [Fact]
+    public void ApplyReplicated_OutOfOrderReplayBelowLastAppliedSeq_IsNoOpAndCannotRollBack()
+    {
+        var store = new KeyValueStore();
+        store.ApplyReplicated(Op.Set, "k", "v1", seq: 9);
+
+        var applied = store.ApplyReplicated(Op.Set, "k", "v-old", seq: 5);
+        store.TryGetEntry("k", out var entry);
+
+        Assert.False(applied);
+        Assert.Equal(new CacheEntry("v1", 9), entry);
+        Assert.Equal(9, store.LastAppliedSeq);
+    }
+
+    [Fact]
+    public void ApplyReplicated_WithOpGet_ThrowsArgumentOutOfRangeException()
+    {
+        var store = new KeyValueStore();
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => store.ApplyReplicated(Op.Get, "k", null, seq: 1));
+    }
 }
