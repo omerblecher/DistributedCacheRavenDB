@@ -22,6 +22,23 @@ public readonly record struct CacheEntry(string? Value, long Seq);
 /// and Phase 5's read-your-writes wait all build directly against (D-09/D-10).
 ///
 /// <para>
+/// Two apply paths, one shared mutation core (<see cref="Apply"/>):
+/// <see cref="ApplyLocal"/> is the Primary-side write that allocates its own seq;
+/// <see cref="ApplyReplicated"/> is the Replica-side write that adopts a caller-supplied
+/// (primary-assigned) seq and is idempotent via the single gate
+/// <c>seq &lt;= LastAppliedSeq -&gt; no-op</c> (CONV-02). Because DEL writes a tombstone
+/// instead of removing the key (D-11), every touched key always has a comparable entry, so
+/// this one gate is correct for SET and DEL alike with no per-operation-type branching and no
+/// growing "seen seq" set (ARCHITECTURE.md Anti-Pattern 4).
+/// </para>
+/// <para>
+/// The check-then-act gate in <see cref="ApplyReplicated"/> is deliberately not synchronized
+/// against a second concurrent applier -- it is safe only because the architecture guarantees
+/// exactly one replication consumer applies in seq order per node (Phase 4's one
+/// <c>ReplicationClient</c> per node). Do not add locking to defend against a hypothetical
+/// second applier the architecture does not have; revisit this gate if that ever changes.
+/// </para>
+/// <para>
 /// No <c>lock</c> statement appears anywhere in this file (PITFALLS Pitfall 4): a lock here is
 /// exactly the kind of thing that later gets accidentally held across a socket write. All
 /// mutation goes through <see cref="ConcurrentDictionary{TKey,TValue}.AddOrUpdate"/> plus
@@ -57,6 +74,29 @@ public sealed class KeyValueStore
         var seq = Interlocked.Increment(ref _seqAllocator);
         Apply(op, key, value, seq);
         return seq;
+    }
+
+    /// <summary>
+    /// Replica-side write: applies a caller-supplied seq idempotently. Returns false (no-op)
+    /// when <paramref name="seq"/> is at or below <see cref="LastAppliedSeq"/> -- the single
+    /// comparison that makes re-delivery of an already-applied operation safe for SET and DEL
+    /// alike (CONV-02, PITFALLS Pitfall 7).
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown for <see cref="Op.Get"/>.</exception>
+    public bool ApplyReplicated(Op op, string key, string? value, long seq)
+    {
+        if (op == Op.Get)
+        {
+            throw new ArgumentOutOfRangeException(nameof(op), op, "Op.Get is not a write and cannot be applied.");
+        }
+
+        if (seq <= LastAppliedSeq)
+        {
+            return false;
+        }
+
+        Apply(op, key, value, seq);
+        return true;
     }
 
     /// <summary>
