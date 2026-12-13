@@ -39,7 +39,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 Plans:
 **Wave 1**
 
-- [ ] 01-01-PLAN.md — Solution scaffold + shared message schema + length-prefixed framing codec (PROTO-01, PROTO-02)
+- [x] 01-01-PLAN.md — Solution scaffold + shared message schema + length-prefixed framing codec (PROTO-01, PROTO-02)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
@@ -122,7 +122,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Wire Protocol & In-Memory Store | 0/2 | Planned | - |
+| 1. Wire Protocol & In-Memory Store | 1/2 | In Progress|  |
 | 2. Node Listeners — Primary Writes & Local Reads | 0/TBD | Not started | - |
 | 3. Replication & Backpressure | 0/TBD | Not started | - |
 | 4. Convergence & Reconnect | 0/TBD | Not started | - |
