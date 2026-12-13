@@ -1,8 +1,8 @@
 ---
 phase: 2
 slug: node-listeners-primary-writes-local-reads
-status: draft
-nyquist_compliant: false
+status: approved
+nyquist_compliant: true
 wave_0_complete: false
 created: 2026-12-13
 ---
@@ -38,12 +38,11 @@ created: 2026-12-13
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| 02-01-xx | 01 | 0 | PRIM-01 | — | Primary applies SET/DEL locally and acks with assigned seq before any replica is contacted | integration | `dotnet test --filter FullyQualifiedName~PrimaryWriteTests` | ❌ W0 | ⬜ pending |
-| 02-01-xx | 01 | 0 | PRIM-01 | — | Primary ack returns correctly even though no replica code exists this phase | integration | `dotnet test --filter FullyQualifiedName~PrimaryWriteTests` | ❌ W0 | ⬜ pending |
-| 02-02-xx | 02 | 0 | PRIM-02 | — | GET on Primary returns most recent local value, no replica dependency | integration | `dotnet test --filter FullyQualifiedName~LocalReadTests` | ❌ W0 | ⬜ pending |
-| 02-02-xx | 02 | 0 | PRIM-02 | — | GET on a Replica listener returns from that Replica's own pre-seeded store, not proxied through Primary | integration | `dotnet test --filter FullyQualifiedName~ReplicaLocalReadTests` | ❌ W0 | ⬜ pending |
-| 02-03-xx | 03 | 0 | D-13/D-14 | — | Replica rejects SET/DEL with `NotPrimary`, keeps connection open | integration | `dotnet test --filter FullyQualifiedName~ReplicaRejectsWritesTests` | ❌ W0 | ⬜ pending |
-| 02-04-xx | 04 | 0 | D-15/D-16 | — | Pipelined requests on one connection complete out of order, matched by RequestId, via deterministic test hook (not Task.Delay) | integration | `dotnet test --filter FullyQualifiedName~PipeliningTests` | ❌ W0 | ⬜ pending |
+| 02-01-03 | 01 | 1 | PRIM-01/PRIM-02 | T-02-01 | Raw-socket ack proof — `NodeServer` accepts, routes, acks with assigned seq | integration | `dotnet test --filter FullyQualifiedName~NodeServerTests` | ❌ W0 | ⬜ pending |
+| 02-02-03 | 02 | 2 | PRIM-01 | T-02-02 | `CacheClient` SET/DEL round-trip: ack carries assigned seq before any replica is contacted | integration | `dotnet test --filter FullyQualifiedName~PrimaryWriteTests` | ❌ W0 | ⬜ pending |
+| 02-03-01 | 03 | 3 | PRIM-02 | T-02-03 | GET on Primary + both Replicas returns from each node's own local store, not proxied | integration | `dotnet test --filter "FullyQualifiedName~LocalReadTests\|FullyQualifiedName~ReplicaLocalReadTests"` | ❌ W0 | ⬜ pending |
+| 02-03-02 | 03 | 3 | D-13/D-14 | T-02-03 | Replica rejects SET/DEL with `NotPrimary`, keeps connection open | integration | `dotnet test --filter FullyQualifiedName~ReplicaRejectsWritesTests` | ❌ W0 | ⬜ pending |
+| 02-03-03 | 03 | 3 | D-15/D-16 | T-02-03 | Pipelined requests on one connection complete out of order, matched by RequestId, via deterministic `BeforeHandle` test seam (not Task.Delay) | integration | `dotnet test --filter FullyQualifiedName~PipeliningTests` | ❌ W0 | ⬜ pending |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
@@ -68,11 +67,11 @@ Framework install: none — xUnit already present from Phase 1's test project sc
 
 ## Validation Sign-Off
 
-- [ ] All tasks have `<automated>` verify or Wave 0 dependencies
-- [ ] Sampling continuity: no 3 consecutive tasks without automated verify
-- [ ] Wave 0 covers all MISSING references
-- [ ] No watch-mode flags
-- [ ] Feedback latency < 15s
-- [ ] `nyquist_compliant: true` set in frontmatter
+- [x] All tasks have `<automated>` verify or Wave 0 dependencies
+- [x] Sampling continuity: no 3 consecutive tasks without automated verify
+- [x] Wave 0 covers all MISSING references
+- [x] No watch-mode flags
+- [x] Feedback latency < 15s
+- [x] `nyquist_compliant: true` set in frontmatter
 
-**Approval:** pending
+**Approval:** approved 2026-12-13 (gsd-plan-checker VERIFICATION PASSED, no blockers)

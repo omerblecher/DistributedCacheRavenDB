@@ -442,17 +442,17 @@ public async Task StopAsync(TimeSpan timeout)
 | A1 | A test-only hook (e.g. `BeforeHandle`) is an acceptable, non-production-polish way to make pipelining-order tests deterministic, given no requirement explicitly mandates testing out-of-order delivery in Phase 2 | Pitfall 5 / Code Examples | If the planner/reviewer considers any production-code test seam unacceptable even at this project's scope, an alternative (e.g. a custom slow `Stream` wrapper analogous to `DribbleStream`, or simply not writing an explicit ordering-proof test and relying on Phase 6's broader concurrency stress test) should be chosen instead — low risk either way since Phase 2's success criteria (ROADMAP.md) do not explicitly require an ordering-proof test. |
 | A2 | `Task.Run` (thread-pool dispatch) is an acceptable "its own concurrent task" mechanism for D-15, as opposed to an unawaited `async` local function invocation without `Task.Run` | Pattern 1 | Both satisfy "does not wait for the prior request to finish" — the difference is thread-pool scheduling overhead vs. continuing on whatever context invoked it. Low risk: either reading is consistent with D-15's text; `Task.Run` is the more conservative/explicit choice and was used throughout this research for clarity. |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **Should `NodeServer` track active connections (e.g. a `ConcurrentBag<TcpClient>` or `List<Task>`) for the shutdown-ordering example above, or is "process exits, OS reclaims sockets" sufficient for a single-process test-only topology?**
    - What we know: CONTEXT.md explicitly defers "listener/connection shutdown and dispose ordering" to implementer discretion, citing PROJECT.md's exclusion of production-polished teardown.
    - What's unclear: whether xUnit test fixtures (which must start/stop the 3-node cluster per test class, given D-21's serialization) need a *working* `StopAsync` to avoid port-reuse failures between test classes, or whether tests can get away with never stopping nodes and only using distinct ports per test class.
-   - Recommendation: build a minimal but real `StopAsync` (as sketched above) — since D-21 already forces serialized test execution on fixed ports, a test fixture that doesn't actually release the ports between test classes will intermittently fail on `AddressInUse`. This is not production polish; it is a correctness requirement for the fixed-port test strategy already locked in CONTEXT.md.
+   - RESOLVED: build a minimal but real `StopAsync` (as sketched above) — since D-21 already forces serialized test execution on fixed ports, a test fixture that doesn't actually release the ports between test classes will intermittently fail on `AddressInUse`. This is not production polish; it is a correctness requirement for the fixed-port test strategy already locked in CONTEXT.md. Adopted in 02-01-PLAN.md Task 2 (`NodeServer.StopAsync`).
 
 2. **Exact port constants.** CONTEXT.md suggests 15001/15002/15003 as examples but leaves exact values to discretion (D-20).
    - What we know: must be fixed, named constants, high loopback ports, reused unmodified by Phase 3's outgoing replica connections.
    - What's unclear: nothing meaningfully — this is a free choice.
-   - Recommendation: use the suggested 15001 (Primary/Node A) / 15002 (Replica B) / 15003 (Replica C) unless they conflict with something already running locally; verify with a quick `netstat`/`Test-NetConnection` style check before finalizing if paranoid, though collision risk on these high ports is negligible.
+   - RESOLVED: use the suggested 15001 (Primary/Node A) / 15002 (Replica B) / 15003 (Replica C) unless they conflict with something already running locally; verify with a quick `netstat`/`Test-NetConnection` style check before finalizing if paranoid, though collision risk on these high ports is negligible. Adopted verbatim in 02-01-PLAN.md Task 1 (`NodePorts.cs`).
 
 ## Environment Availability
 
