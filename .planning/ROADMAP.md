@@ -30,7 +30,11 @@ Decimal phases appear between their surrounding integers in numeric order.
   2. The same message schema type (e.g. `{Op, Key, Value, Seq}`) is used to encode both a client-facing request and a primary-to-replica replication message — no separate schema exists for each direction
   3. A concurrency stress test hammering the store with simultaneous SET/DEL/GET calls from multiple threads completes with no exceptions, no lost writes, and no torn reads
   4. Reading any key after a write returns its value and sequence number together as one atomic `(value, seq)` entry, and sequence numbers strictly increase with each applied write
-**Plans**: TBD
+**Plans**: 2 plans
+
+Plans:
+- [ ] 01-01-PLAN.md — Solution scaffold + shared message schema + length-prefixed framing codec (PROTO-01, PROTO-02)
+- [ ] 01-02-PLAN.md — Sequence-stamped thread-safe KeyValueStore with idempotent replicated apply (STORE-01, STORE-02)
 
 ### Phase 2: Node Listeners — Primary Writes & Local Reads
 **Goal**: A test client can connect to any node over real TCP and get correct, immediate read/write behavior from the Primary, with every node serving reads from its own store
@@ -94,7 +98,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Wire Protocol & In-Memory Store | 0/TBD | Not started | - |
+| 1. Wire Protocol & In-Memory Store | 0/2 | Planned | - |
 | 2. Node Listeners — Primary Writes & Local Reads | 0/TBD | Not started | - |
 | 3. Replication & Backpressure | 0/TBD | Not started | - |
 | 4. Convergence & Reconnect | 0/TBD | Not started | - |
