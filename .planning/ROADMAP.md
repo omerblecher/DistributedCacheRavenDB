@@ -82,7 +82,25 @@ Plans:
   2. Filling one replica's replication channel (e.g. by pausing that replica's consumer) does not block or slow writes to the Primary, delivery to the other healthy replica, or local GETs on any node
   3. A replica that is disconnected or fully backpressured for an extended period does not cause the Primary's memory usage to grow without bound — that replica's channel stays at its fixed, named capacity
 
-**Plans**: TBD
+**Plans**: 5 plans
+
+Plans:
+**Wave 1**
+
+- [ ] 03-01-PLAN.md — Op-log foundation in `KeyValueStore`: `ReplicatedOp`, seq-keyed op log, broadcast apply signal, `FollowFromAsync`, `WaitForAppliedSeqAsync` + Wave 0 test scaffolds (REPL-01)
+- [ ] 03-02-PLAN.md — Replica-side `Seq > 0` replicated-apply routing and response suppression in `NodeServer.Handle` (REPL-01, REPL-03)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [ ] 03-03-PLAN.md — `ReplicationSender`: bounded 256-capacity `Wait` channel, one producer + one sender task per replica, D-27 observability, `BeforeSend` seam, and the `Program.cs` bootstrap (REPL-01, REPL-02, REPL-03)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
+- [ ] 03-04-PLAN.md — `NodeClusterFixture` replication wiring + REPL-01 convergence proof on both replicas (REPL-01)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
+- [ ] 03-05-PLAN.md — REPL-02 isolation proof, REPL-03 fixed-capacity proof, and the D-23 disconnected-replica proof (REPL-02, REPL-03)
 
 ### Phase 4: Convergence & Reconnect
 
@@ -137,7 +155,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 |-------|----------------|--------|-----------|
 | 1. Wire Protocol & In-Memory Store | 2/2 | Complete   | 2026-12-13 |
 | 2. Node Listeners — Primary Writes & Local Reads | 3/3 | Complete   | 2026-12-13 |
-| 3. Replication & Backpressure | 0/TBD | Not started | - |
+| 3. Replication & Backpressure | 0/5 | Planned | - |
 | 4. Convergence & Reconnect | 0/TBD | Not started | - |
 | 5. Read-Your-Writes | 0/TBD | Not started | - |
 | 6. Stress Testing, Documentation & Delivery | 0/TBD | Not started | - |
