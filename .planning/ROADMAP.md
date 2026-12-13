@@ -56,7 +56,20 @@ Plans:
   2. A GET sent to the Primary returns the most recently applied local value immediately, with no dependency on replica state
   3. A GET sent directly to a Replica node's listener returns a value from that replica's own local store, not proxied through the Primary
 
-**Plans**: TBD
+**Plans**: 3 plans
+
+Plans:
+**Wave 1**
+
+- [ ] 02-01-PLAN.md — `NotPrimary` status + fixed port constants + `NodeServer` (accept loop, pipelined dispatch, fan-in response channel, Op/role routing, StopAsync) + 3-node bootstrap (PRIM-01, PRIM-02)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [ ] 02-02-PLAN.md — `CacheClient` with RequestId correlation + `NodeClusterFixture` + PRIM-01 ack-with-assigned-seq proof (PRIM-01)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
+- [ ] 02-03-PLAN.md — Local-read, replica-write-rejection, and deterministic pipelining integration tests (PRIM-02)
 
 ### Phase 3: Replication & Backpressure
 
@@ -123,9 +136,8 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Wire Protocol & In-Memory Store | 2/2 | Complete   | 2026-12-13 |
-| 2. Node Listeners — Primary Writes & Local Reads | 0/TBD | Not started | - |
+| 2. Node Listeners — Primary Writes & Local Reads | 0/3 | Planned | - |
 | 3. Replication & Backpressure | 0/TBD | Not started | - |
 | 4. Convergence & Reconnect | 0/TBD | Not started | - |
 | 5. Read-Your-Writes | 0/TBD | Not started | - |
 | 6. Stress Testing, Documentation & Delivery | 0/TBD | Not started | - |
-</content>
