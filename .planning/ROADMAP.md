@@ -7,6 +7,7 @@ Build a 3-node primary-replica in-memory cache over raw TCP in six dependency-or
 ## Phases
 
 **Phase Numbering:**
+
 - Integer phases (1, 2, 3): Planned milestone work
 - Decimal phases (2.1, 2.2): Urgent insertions (marked with INSERTED)
 
@@ -22,66 +23,88 @@ Decimal phases appear between their surrounding integers in numeric order.
 ## Phase Details
 
 ### Phase 1: Wire Protocol & In-Memory Store
+
 **Goal**: The system has a correct wire format and a thread-safe, sequence-stamped store ready to support networked nodes, verified before any socket exists
 **Depends on**: Nothing (first phase)
 **Requirements**: PROTO-01, PROTO-02, STORE-01, STORE-02
 **Success Criteria** (what must be TRUE):
+
   1. A framing round-trip test sends multiple length-prefixed messages back-to-back (and split across partial reads/writes) through the protocol helpers, and every message decodes intact and in the original order
   2. The same message schema type (e.g. `{Op, Key, Value, Seq}`) is used to encode both a client-facing request and a primary-to-replica replication message — no separate schema exists for each direction
   3. A concurrency stress test hammering the store with simultaneous SET/DEL/GET calls from multiple threads completes with no exceptions, no lost writes, and no torn reads
   4. Reading any key after a write returns its value and sequence number together as one atomic `(value, seq)` entry, and sequence numbers strictly increase with each applied write
+
 **Plans**: 2 plans
 
 Plans:
+**Wave 1**
+
 - [ ] 01-01-PLAN.md — Solution scaffold + shared message schema + length-prefixed framing codec (PROTO-01, PROTO-02)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
 - [ ] 01-02-PLAN.md — Sequence-stamped thread-safe KeyValueStore with idempotent replicated apply (STORE-01, STORE-02)
 
 ### Phase 2: Node Listeners — Primary Writes & Local Reads
+
 **Goal**: A test client can connect to any node over real TCP and get correct, immediate read/write behavior from the Primary, with every node serving reads from its own store
 **Depends on**: Phase 1
 **Requirements**: PRIM-01, PRIM-02
 **Success Criteria** (what must be TRUE):
+
   1. A test client connects to the Primary over a real TCP socket, sends SET/DEL, and receives an ack carrying the sequence number assigned at the moment of local apply — before any replica is contacted
   2. A GET sent to the Primary returns the most recently applied local value immediately, with no dependency on replica state
   3. A GET sent directly to a Replica node's listener returns a value from that replica's own local store, not proxied through the Primary
+
 **Plans**: TBD
 
 ### Phase 3: Replication & Backpressure
+
 **Goal**: Every write applied on the Primary reaches both Replicas, and a slow or disconnected replica cannot degrade the Primary, the other replica, or local reads
 **Depends on**: Phase 2
 **Requirements**: REPL-01, REPL-02, REPL-03
 **Success Criteria** (what must be TRUE):
+
   1. After a SET/DEL on the Primary, both Replicas eventually apply the same operation, delivered over their own persistent TCP stream from the Primary
   2. Filling one replica's replication channel (e.g. by pausing that replica's consumer) does not block or slow writes to the Primary, delivery to the other healthy replica, or local GETs on any node
   3. A replica that is disconnected or fully backpressured for an extended period does not cause the Primary's memory usage to grow without bound — that replica's channel stays at its fixed, named capacity
+
 **Plans**: TBD
 
 ### Phase 4: Convergence & Reconnect
+
 **Goal**: A replica that falls behind or disconnects and later reconnects converges to the Primary's current state, safely tolerating redelivery of operations it already applied
 **Depends on**: Phase 3
 **Requirements**: CONV-01, CONV-02, CONV-03
 **Success Criteria** (what must be TRUE):
+
   1. A replica that reconnects after being disconnected sends a `Hello{lastAppliedSeq}` handshake, and the Primary replays exactly the operations the replica missed, after which the replica's state matches the Primary's
   2. Re-delivering an operation whose sequence number is `<= LastAppliedSeq` on a replica is a safe no-op regardless of whether the operation is a SET or a DEL — verified without any per-operation-type dedup logic
   3. A replica reconnecting after many writes catches up fully with no gaps, confirming the Primary's in-memory replay log retains every applied operation for the life of the process
+
 **Plans**: TBD
 
 ### Phase 5: Read-Your-Writes
+
 **Goal**: A client that writes a key to the Primary and immediately reads it from any node never observes a state older than its own write, even when replication is delayed or a replica is degraded
 **Depends on**: Phase 4
 **Requirements**: RYW-01, RYW-02, RYW-03
 **Success Criteria** (what must be TRUE):
+
   1. `CacheClient` automatically attaches its own last-written sequence number as a read token on its next GET, with no manual bookkeeping required by the caller
   2. Under an injected replication delay, a client that writes a key to the Primary and immediately GETs it from a lagging Replica receives the up-to-date value — the GET blocks briefly (bounded by a timeout) until that node's `LastAppliedSeq` catches up, rather than returning a stale or missing value
   3. A GET whose read token never catches up within the timeout returns a clear bounded failure rather than hanging indefinitely
   4. With one Replica stopped or disconnected entirely, the Primary continues accepting writes and serving reads normally, and the remaining healthy Replica continues to converge and serve read-your-writes correctly
+
 **Plans**: TBD
 
 ### Phase 6: Stress Testing, Documentation & Delivery
+
 **Goal**: Every stated guarantee is proven under genuine concurrent and adversarial conditions, explained plainly in DESIGN.md, and delivered as a clean, buildable, incrementally-committed repository
 **Depends on**: Phase 5
 **Requirements**: GUAR-01, TEST-01, TEST-02, DOC-01, DOC-02, DELIV-01, DELIV-02
 **Success Criteria** (what must be TRUE):
+
   1. A concurrent SET/GET/DEL stress test driving all three nodes simultaneously from multiple client tasks passes with no data races, no lost writes, and no deadlocks
   2. 3-5 xUnit tests run over real loopback TCP sockets (no mocks), each named after the behavior it asserts and verifying one specific guarantee stated in DESIGN.md, favoring high-value scenarios over broad/permutation coverage, collectively covering happy-path SET/GET/DEL across nodes, concurrent cross-node access, replica reconnect/convergence with re-delivery of already-applied messages, and read-your-writes under injected replication delay
   3. DESIGN.md states plainly, per open design decision (read-your-writes mechanism, backpressure full-mode policy, degraded-replica handling, replay-log retention), what was chosen and what a client can and cannot rely on as a result — including convergence/degraded-operation handling whether implemented or merely described
@@ -89,6 +112,7 @@ Plans:
   5. DESIGN.md is 1-2 pages — short and specific, not long and thorough; if a section is tempted to grow past that, it moves into criterion 4's "more time" list as a one-line note instead of being spelled out in full
   6. README.md lets a new developer clone the repo, build it, and run the test suite using only the documented steps
   7. A clean `dotnet build` succeeds from a fresh clone with no missing files or projects, and the git history pushed to https://github.com/omerblecher/DistributedCacheRavenDB shows real incremental commits rather than a single squashed commit
+
 **Plans**: TBD
 
 ## Progress
