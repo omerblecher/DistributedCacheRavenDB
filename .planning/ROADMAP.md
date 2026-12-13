@@ -65,7 +65,7 @@ Plans:
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
-- [ ] 02-02-PLAN.md — `CacheClient` with RequestId correlation + `NodeClusterFixture` + PRIM-01 ack-with-assigned-seq proof (PRIM-01)
+- [x] 02-02-PLAN.md — `CacheClient` with RequestId correlation + `NodeClusterFixture` + PRIM-01 ack-with-assigned-seq proof (PRIM-01)
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
@@ -136,7 +136,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Wire Protocol & In-Memory Store | 2/2 | Complete   | 2026-12-13 |
-| 2. Node Listeners — Primary Writes & Local Reads | 1/3 | In Progress|  |
+| 2. Node Listeners — Primary Writes & Local Reads | 2/3 | In Progress|  |
 | 3. Replication & Backpressure | 0/TBD | Not started | - |
 | 4. Convergence & Reconnect | 0/TBD | Not started | - |
 | 5. Read-Your-Writes | 0/TBD | Not started | - |
