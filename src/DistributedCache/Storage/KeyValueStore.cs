@@ -39,15 +39,28 @@ public readonly record struct CacheEntry(string? Value, long Seq);
 /// second applier the architecture does not have; revisit this gate if that ever changes.
 /// </para>
 /// <para>
-/// No <c>lock</c> statement appears anywhere in this file (PITFALLS Pitfall 4): a lock here is
-/// exactly the kind of thing that later gets accidentally held across a socket write. All
-/// mutation goes through <see cref="ConcurrentDictionary{TKey,TValue}.AddOrUpdate"/> plus
-/// <see cref="Interlocked"/> operations instead.
+/// <see cref="ApplyLocal"/> serializes seq allocation together with publish-and-advance under
+/// one narrow lock (see <see cref="_applyLocalLock"/>) -- this is the only lock in the file, it
+/// guards a pure in-memory critical section with no I/O inside it, and it is never held across
+/// a socket write (PITFALLS Pitfall 4 is about the latter, not about locks in general).
+/// <see cref="ApplyReplicated"/> still mutates lock-free via
+/// <see cref="ConcurrentDictionary{TKey,TValue}.AddOrUpdate"/> plus <see cref="Interlocked"/>,
+/// which remains safe because exactly one replication consumer applies per node.
 /// </para>
 /// </summary>
 public sealed class KeyValueStore
 {
     private readonly ConcurrentDictionary<string, CacheEntry> _entries = new();
+
+    /// <summary>
+    /// Guards <see cref="ApplyLocal"/>'s "allocate the next seq, then publish it" sequence as
+    /// one atomic unit. Without this, two concurrent <c>ApplyLocal</c> callers writing different
+    /// keys could interleave such that <see cref="LastAppliedSeq"/> advances past a seq whose
+    /// entry has not been published yet, breaking the "every seq &lt;= LastAppliedSeq is already
+    /// visible" invariant this property documents. The critical section is pure in-memory work
+    /// (no I/O, no network, no awaits), so this lock is never held across a socket write.
+    /// </summary>
+    private readonly object _applyLocalLock = new();
     private long _seqAllocator;
     private long _lastAppliedSeq;
 
@@ -71,9 +84,16 @@ public sealed class KeyValueStore
             throw new ArgumentOutOfRangeException(nameof(op), op, "Op.Get is not a write and cannot be applied.");
         }
 
-        var seq = Interlocked.Increment(ref _seqAllocator);
-        Apply(op, key, value, seq);
-        return seq;
+        // Allocation and publish-and-advance must happen as one atomic unit (see
+        // _applyLocalLock) -- otherwise a slower caller holding a lower seq can still be
+        // publishing its entry after a faster caller with a higher seq has already advanced
+        // LastAppliedSeq past it.
+        lock (_applyLocalLock)
+        {
+            var seq = ++_seqAllocator;
+            Apply(op, key, value, seq);
+            return seq;
+        }
     }
 
     /// <summary>
