@@ -38,6 +38,26 @@ public static class MessageFraming
     /// </summary>
     public const int MaxFrameBytes = 4 * 1024 * 1024;
 
+    /// <summary>
+    /// Width of the length-prefix header, in bytes. Tied to <see cref="int"/> via <c>sizeof(int)</c>
+    /// rather than the literal 4, since that is exactly what <see cref="BinaryPrimitives.WriteInt32BigEndian"/>
+    /// and <see cref="BinaryPrimitives.ReadInt32BigEndian"/> read/write.
+    /// </summary>
+    private const int HeaderLengthBytes = sizeof(int);
+
+    /// <summary>
+    /// Number of header bytes read via the plain clean-EOF probe <c>ReadAsync</c> before the
+    /// remainder of the header is read with <c>ReadExactlyAsync</c>.
+    /// </summary>
+    private const int HeaderProbeBytes = 1;
+
+    /// <summary>
+    /// Remaining header bytes read after the EOF probe. Derived from <see cref="HeaderLengthBytes"/>
+    /// and <see cref="HeaderProbeBytes"/> so the 1/3 split can never drift out of sync with the
+    /// prefix width.
+    /// </summary>
+    private const int HeaderRemainderBytes = HeaderLengthBytes - HeaderProbeBytes;
+
     public static async Task WriteMessageAsync<T>(Stream stream, T message, CancellationToken ct)
     {
         var payload = JsonSerializer.SerializeToUtf8Bytes(message, ProtocolJson.Options);
@@ -52,29 +72,29 @@ public static class MessageFraming
         // which matters in Phase 3 where one dedicated task per replica socket is the only
         // writer on that socket. No ArrayPool buffer pooling -- not worth the complexity at
         // this scale (PITFALLS.md Performance Traps); considered and deliberately skipped.
-        var frame = new byte[4 + payload.Length];
-        BinaryPrimitives.WriteInt32BigEndian(frame.AsSpan(0, 4), payload.Length);
-        payload.AsSpan().CopyTo(frame.AsSpan(4));
+        var frame = new byte[HeaderLengthBytes + payload.Length];
+        BinaryPrimitives.WriteInt32BigEndian(frame.AsSpan(0, HeaderLengthBytes), payload.Length);
+        payload.AsSpan().CopyTo(frame.AsSpan(HeaderLengthBytes));
 
         await stream.WriteAsync(frame, ct).ConfigureAwait(false);
     }
 
     public static async Task<T?> ReadMessageAsync<T>(Stream stream, CancellationToken ct) where T : class
     {
-        var header = new byte[4];
+        var header = new byte[HeaderLengthBytes];
 
         // Distinguish clean EOF (peer closed between messages -- normal, return null) from a
         // truncated header (abnormal -- surface as EndOfStreamException). ReadExactlyAsync
         // throws EndOfStreamException for both cases, so the first header byte is read with a
         // plain ReadAsync: a 0-byte result there means "nothing at all arrived," which is the
         // only case that is not an error.
-        var firstByteRead = await stream.ReadAsync(header.AsMemory(0, 1), ct).ConfigureAwait(false);
+        var firstByteRead = await stream.ReadAsync(header.AsMemory(0, HeaderProbeBytes), ct).ConfigureAwait(false);
         if (firstByteRead == 0)
         {
             return null;
         }
 
-        await stream.ReadExactlyAsync(header.AsMemory(1, 3), ct).ConfigureAwait(false);
+        await stream.ReadExactlyAsync(header.AsMemory(HeaderProbeBytes, HeaderRemainderBytes), ct).ConfigureAwait(false);
 
         var length = BinaryPrimitives.ReadInt32BigEndian(header);
 
