@@ -46,23 +46,49 @@ Requirements for the submitted assignment. Each maps to roadmap phases.
 
 ### Tests
 
-- [ ] **TEST-01**: 3-5 xUnit behavioral tests run over real loopback TCP sockets (not mocks), each named after and tied to a specific guarantee stated in DESIGN.md
+- [ ] **TEST-01**: 3-5 xUnit behavioral tests run over real loopback TCP sockets (not mocks), each named after the behavior it asserts and tied to a specific guarantee stated in DESIGN.md — favoring high-value scenarios over broad line/permutation coverage
 - [ ] **TEST-02**: Tests cover at minimum: happy-path `SET`/`GET`/`DEL` across nodes, concurrent cross-node read/write access, replica reconnect/convergence (including re-delivery of already-applied messages), and read-your-writes under an adversarial (injected-delay) replication scenario
 
 ### Documentation & Deliverables
 
 - [ ] **DOC-01**: README.md documents how to build the solution and run the tests
-- [ ] **DOC-02**: DESIGN.md (1-2 pages) delivers GUAR-01's stated guarantees, plus the concurrency/backpressure approach, how convergence and degraded operation are handled, and what was deliberately left out or awkward to test
+- [ ] **DOC-02**: DESIGN.md (1-2 pages) delivers GUAR-01's stated guarantees, plus the concurrency/backpressure approach, how convergence and degraded operation are handled (whether implemented or described), what was deliberately left out, any awkward testing scenarios (what you'd exercise, how you'd test it, what made it awkward), and what you would change with more time
 - [ ] **DELIV-01**: A clean `dotnet build` succeeds from a fresh clone with no missing files or projects
 - [ ] **DELIV-02**: Real, incremental git commit history is pushed to a git repository — https://github.com/omerblecher/DistributedCacheRavenDB
 
 ## v2 Requirements
 
-Deferred — acknowledged but not building these; mention as "what I'd do with more time" in DESIGN.md if not implemented.
+Deferred — not scheduled for implementation. These exist so DESIGN.md's "what I'd do with more time" section has concrete, specific answers instead of vague hand-waving, per the assignment's own framing: "if you run out of energy to implement something you think should exist, say so in DESIGN.md and write down what you would have done next and why."
 
 ### Replication Hardening
 
 - **REPL-V2-01**: Ack-based replication with a per-replica high-water mark, enabling safe replay-log pruning and a sharper "how far behind is this replica" signal
+
+### Resilience & Topology
+
+- **TOPO-V2-01**: Leader election / automatic Primary failover if Node A becomes unreachable — the assignment's fixed-topology shortcut means a dead Primary currently has no recovery path
+- **TOPO-V2-02**: Dynamic cluster membership (add/remove replicas at runtime) instead of a fixed 3-node topology baked in at startup
+
+### Durability
+
+- **DUR-V2-01**: A persistent write-ahead log or periodic snapshot to disk, so cache state survives a process restart instead of being purely in-memory
+
+### Security
+
+- **SEC-V2-01**: TLS for inter-node and client-node traffic, plus basic authentication/authorization for client connections
+
+### Cache Semantics
+
+- **CACHE-V2-01**: TTL/expiry and an eviction policy (e.g. LRU), relevant once the cache runs longer than a single test/assignment session
+- **CACHE-V2-02**: A configurable per-request consistency level (eventual vs. read-your-writes) instead of always paying the bounded-wait read cost
+
+### Protocol Evolution
+
+- **PROTO-V2-01**: Protocol version negotiation and/or a compact binary encoding, so the wire format can evolve without breaking existing clients — deferred because the assignment explicitly says any payload format, including JSON, is fine for v1
+
+### Observability
+
+- **OBS-V2-01**: Per-node/per-replica metrics (replication lag, queue depth, reconnect counts) for operational visibility — explicitly out of scope for v1 but the natural next step for running this beyond a test suite
 
 ## Out of Scope
 
@@ -84,38 +110,37 @@ Explicitly excluded. Documented to prevent scope creep against the ~400-600 line
 
 ## Traceability
 
-Populated during roadmap creation.
-
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| PROTO-01 | TBD | Pending |
-| PROTO-02 | TBD | Pending |
-| STORE-01 | TBD | Pending |
-| STORE-02 | TBD | Pending |
-| PRIM-01 | TBD | Pending |
-| PRIM-02 | TBD | Pending |
-| REPL-01 | TBD | Pending |
-| REPL-02 | TBD | Pending |
-| REPL-03 | TBD | Pending |
-| CONV-01 | TBD | Pending |
-| CONV-02 | TBD | Pending |
-| CONV-03 | TBD | Pending |
-| RYW-01 | TBD | Pending |
-| RYW-02 | TBD | Pending |
-| RYW-03 | TBD | Pending |
-| GUAR-01 | TBD | Pending |
-| TEST-01 | TBD | Pending |
-| TEST-02 | TBD | Pending |
-| DOC-01 | TBD | Pending |
-| DOC-02 | TBD | Pending |
-| DELIV-01 | TBD | Pending |
-| DELIV-02 | TBD | Pending |
+| PROTO-01 | Phase 1 | Pending |
+| PROTO-02 | Phase 1 | Pending |
+| STORE-01 | Phase 1 | Pending |
+| STORE-02 | Phase 1 | Pending |
+| PRIM-01 | Phase 2 | Pending |
+| PRIM-02 | Phase 2 | Pending |
+| REPL-01 | Phase 3 | Pending |
+| REPL-02 | Phase 3 | Pending |
+| REPL-03 | Phase 3 | Pending |
+| CONV-01 | Phase 4 | Pending |
+| CONV-02 | Phase 4 | Pending |
+| CONV-03 | Phase 4 | Pending |
+| RYW-01 | Phase 5 | Pending |
+| RYW-02 | Phase 5 | Pending |
+| RYW-03 | Phase 5 | Pending |
+| GUAR-01 | Phase 6 | Pending |
+| TEST-01 | Phase 6 | Pending |
+| TEST-02 | Phase 6 | Pending |
+| DOC-01 | Phase 6 | Pending |
+| DOC-02 | Phase 6 | Pending |
+| DELIV-01 | Phase 6 | Pending |
+| DELIV-02 | Phase 6 | Pending |
 
 **Coverage:**
 - v1 requirements: 22 total
-- Mapped to phases: 0 (pending roadmap creation)
-- Unmapped: 22 ⚠️ (expected — roadmap not yet created)
+- Mapped to phases: 22/22 ✓
+- Unmapped: 0
 
 ---
 *Requirements defined: 2026-12-13*
-*Last updated: 2026-12-13 after initial definition*
+*Last updated: 2026-12-13 after roadmap creation (traceability mapped to 6 phases)*
+</content>
