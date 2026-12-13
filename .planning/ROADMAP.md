@@ -13,7 +13,7 @@ Build a 3-node primary-replica in-memory cache over raw TCP in six dependency-or
 
 Decimal phases appear between their surrounding integers in numeric order.
 
-- [ ] **Phase 1: Wire Protocol & In-Memory Store** - Length-prefixed framing and a thread-safe, sequence-stamped key-value store, fully unit-testable with no sockets yet
+- [x] **Phase 1: Wire Protocol & In-Memory Store** - Length-prefixed framing and a thread-safe, sequence-stamped key-value store, fully unit-testable with no sockets yet (completed 2026-12-13)
 - [ ] **Phase 2: Node Listeners — Primary Writes & Local Reads** - Primary and Replica nodes accept real TCP connections; Primary applies writes locally and acks immediately; every node serves GET from its own store
 - [ ] **Phase 3: Replication & Backpressure** - Primary replicates every write to both Replicas over persistent per-replica channels with bounded, isolated backpressure
 - [ ] **Phase 4: Convergence & Reconnect** - A disconnected replica that reconnects re-syncs to the Primary's current state via handshake-and-replay, tolerating idempotent re-delivery
@@ -43,7 +43,7 @@ Plans:
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
-- [ ] 01-02-PLAN.md — Sequence-stamped thread-safe KeyValueStore with idempotent replicated apply (STORE-01, STORE-02)
+- [x] 01-02-PLAN.md — Sequence-stamped thread-safe KeyValueStore with idempotent replicated apply (STORE-01, STORE-02)
 
 ### Phase 2: Node Listeners — Primary Writes & Local Reads
 
@@ -122,7 +122,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Wire Protocol & In-Memory Store | 1/2 | In Progress|  |
+| 1. Wire Protocol & In-Memory Store | 2/2 | Complete   | 2026-12-13 |
 | 2. Node Listeners — Primary Writes & Local Reads | 0/TBD | Not started | - |
 | 3. Replication & Backpressure | 0/TBD | Not started | - |
 | 4. Convergence & Reconnect | 0/TBD | Not started | - |
