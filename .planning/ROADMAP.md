@@ -61,7 +61,7 @@ Plans:
 Plans:
 **Wave 1**
 
-- [ ] 02-01-PLAN.md — `NotPrimary` status + fixed port constants + `NodeServer` (accept loop, pipelined dispatch, fan-in response channel, Op/role routing, StopAsync) + 3-node bootstrap (PRIM-01, PRIM-02)
+- [x] 02-01-PLAN.md — `NotPrimary` status + fixed port constants + `NodeServer` (accept loop, pipelined dispatch, fan-in response channel, Op/role routing, StopAsync) + 3-node bootstrap (PRIM-01, PRIM-02)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
@@ -136,7 +136,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Wire Protocol & In-Memory Store | 2/2 | Complete   | 2026-12-13 |
-| 2. Node Listeners — Primary Writes & Local Reads | 0/3 | Planned | - |
+| 2. Node Listeners — Primary Writes & Local Reads | 1/3 | In Progress|  |
 | 3. Replication & Backpressure | 0/TBD | Not started | - |
 | 4. Convergence & Reconnect | 0/TBD | Not started | - |
 | 5. Read-Your-Writes | 0/TBD | Not started | - |
