@@ -153,7 +153,7 @@ Plans:
 Plans:
 **Wave 1**
 
-- [ ] 05-01-PLAN.md — `CacheClient` ratcheting read-token (`LastWrittenSeq`/`RecordWrittenSeq`, auto-attached on `GetAsync`) + `NodeServer.ReadYourWritesTimeout` and the `HandleAsync` bounded `Get` wait returning `NotCaughtUp` (RYW-01, RYW-02)
+- [x] 05-01-PLAN.md — `CacheClient` ratcheting read-token (`LastWrittenSeq`/`RecordWrittenSeq`, auto-attached on `GetAsync`) + `NodeServer.ReadYourWritesTimeout` and the `HandleAsync` bounded `Get` wait returning `NotCaughtUp` (RYW-01, RYW-02)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
@@ -191,5 +191,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 2. Node Listeners — Primary Writes & Local Reads | 3/3 | Complete   | 2026-12-13 |
 | 3. Replication & Backpressure | 5/5 | Complete   | 2026-12-14 |
 | 4. Convergence & Reconnect | 5/5 | Complete   | 2026-12-14 |
-| 5. Read-Your-Writes | 0/3 | Planned | - |
+| 5. Read-Your-Writes | 1/3 | In Progress|  |
 | 6. Stress Testing, Documentation & Delivery | 0/TBD | Not started | - |
