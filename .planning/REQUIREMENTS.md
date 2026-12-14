@@ -42,19 +42,19 @@ Requirements for the submitted assignment. Each maps to roadmap phases.
 
 ### Stated Guarantees
 
-- [ ] **GUAR-01**: For every design decision this assignment leaves open — read-your-writes mechanism (version-stamped reads, chosen), backpressure full-mode policy (`Wait`, chosen), degraded-replica handling (implemented, chosen), replay-log retention (no pruning, chosen) — the choice was made deliberately, not by accident, and DESIGN.md states plainly, per decision, what a client can and cannot rely on as a result
+- [x] **GUAR-01**: For every design decision this assignment leaves open — read-your-writes mechanism (version-stamped reads, chosen), backpressure full-mode policy (`Wait`, chosen), degraded-replica handling (implemented, chosen), replay-log retention (no pruning, chosen) — the choice was made deliberately, not by accident, and DESIGN.md states plainly, per decision, what a client can and cannot rely on as a result
 
 ### Tests
 
-- [ ] **TEST-01**: 3-5 xUnit behavioral tests run over real loopback TCP sockets (not mocks), each named after the behavior it asserts and tied to a specific guarantee stated in DESIGN.md — favoring high-value scenarios over broad line/permutation coverage
-- [ ] **TEST-02**: Tests cover at minimum: happy-path `SET`/`GET`/`DEL` across nodes, concurrent cross-node read/write access, replica reconnect/convergence (including re-delivery of already-applied messages), and read-your-writes under an adversarial (injected-delay) replication scenario
+- [x] **TEST-01**: 3-5 xUnit behavioral tests run over real loopback TCP sockets (not mocks), each named after the behavior it asserts and tied to a specific guarantee stated in DESIGN.md — favoring high-value scenarios over broad line/permutation coverage
+- [x] **TEST-02**: Tests cover at minimum: happy-path `SET`/`GET`/`DEL` across nodes, concurrent cross-node read/write access, replica reconnect/convergence (including re-delivery of already-applied messages), and read-your-writes under an adversarial (injected-delay) replication scenario
 
 ### Documentation & Deliverables
 
-- [ ] **DOC-01**: README.md documents how to build the solution and run the tests
-- [ ] **DOC-02**: DESIGN.md (1-2 pages) delivers GUAR-01's stated guarantees, plus the concurrency/backpressure approach, how convergence and degraded operation are handled (whether implemented or described), what was deliberately left out, any awkward testing scenarios (what you'd exercise, how you'd test it, what made it awkward), and what you would change with more time
-- [ ] **DELIV-01**: A clean `dotnet build` succeeds from a fresh clone with no missing files or projects
-- [ ] **DELIV-02**: Real, incremental git commit history is pushed to a git repository — https://github.com/omerblecher/DistributedCacheRavenDB
+- [x] **DOC-01**: README.md documents how to build the solution and run the tests
+- [x] **DOC-02**: DESIGN.md (1-2 pages) delivers GUAR-01's stated guarantees, plus the concurrency/backpressure approach, how convergence and degraded operation are handled (whether implemented or described), what was deliberately left out, any awkward testing scenarios (what you'd exercise, how you'd test it, what made it awkward), and what you would change with more time
+- [x] **DELIV-01**: A clean `dotnet build` succeeds from a fresh clone with no missing files or projects
+- [x] **DELIV-02**: Real, incremental git commit history is pushed to a git repository — https://github.com/omerblecher/DistributedCacheRavenDB
 
 ## v2 Requirements
 
@@ -127,13 +127,13 @@ Explicitly excluded. Documented to prevent scope creep against the ~400-600 line
 | RYW-01 | Phase 5 | Pending |
 | RYW-02 | Phase 5 | Pending |
 | RYW-03 | Phase 5 | Pending |
-| GUAR-01 | Phase 6 | Pending |
-| TEST-01 | Phase 6 | Pending |
-| TEST-02 | Phase 6 | Pending |
-| DOC-01 | Phase 6 | Pending |
-| DOC-02 | Phase 6 | Pending |
-| DELIV-01 | Phase 6 | Pending |
-| DELIV-02 | Phase 6 | Pending |
+| GUAR-01 | Phase 6 | Complete |
+| TEST-01 | Phase 6 | Complete |
+| TEST-02 | Phase 6 | Complete |
+| DOC-01 | Phase 6 | Complete |
+| DOC-02 | Phase 6 | Complete |
+| DELIV-01 | Phase 6 | Complete |
+| DELIV-02 | Phase 6 | Complete |
 
 **Coverage:**
 - v1 requirements: 22 total
