@@ -175,6 +175,42 @@ public sealed class NodeServer
                         break; // Clean EOF between messages -- peer closed, not an error.
                     }
 
+                    if (!_isPrimary && request.Op != Op.Get && request.Seq > 0)
+                    {
+                        // Ordering fix (found during 03-05's backpressure fact, Rule 1 auto-fix):
+                        // a replicated write must be applied in the exact order the Primary's
+                        // single sender task wrote it to this socket -- KeyValueStore.ApplyReplicated's
+                        // idempotency gate is documented as safe "only because the architecture
+                        // guarantees exactly one replication consumer applies in seq order per
+                        // node." Dispatching it to its own concurrent Task.Run like a pipelined
+                        // client request (D-15, below) breaks that guarantee: under a sustained
+                        // burst, the ThreadPool can run a later-dequeued op's handler before an
+                        // earlier one's, letting LastAppliedSeq race ahead to a higher watermark
+                        // before a lower-seq entry has actually published -- observed directly as
+                        // a flaky "TryGetEntry returns false for an earlier key even though
+                        // LastAppliedSeq already passed its seq" failure. There is no response to
+                        // pipeline on this path anyway (Handle always returns null for Seq > 0),
+                        // so applying inline, synchronously, before reading the next frame costs
+                        // nothing and restores the guaranteed per-connection ordering.
+                        try
+                        {
+                            if (BeforeHandle is not null)
+                            {
+                                await BeforeHandle(request, ct).ConfigureAwait(false);
+                            }
+
+                            Handle(request); // Always null here -- nothing to enqueue.
+                        }
+                        catch (Exception)
+                        {
+                            // No caller is waiting on this request (it has no response) --
+                            // swallow rather than tear down the connection over one bad op,
+                            // mirroring the fire-and-forget branch's own exception handling below.
+                        }
+
+                        continue;
+                    }
+
                     // D-15: dispatch to its own task and immediately loop back to read the next
                     // frame -- never await the handler here, or pipelining is lost.
                     _ = Task.Run(async () =>
