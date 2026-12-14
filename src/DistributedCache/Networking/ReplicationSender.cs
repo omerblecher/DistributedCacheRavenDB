@@ -276,7 +276,7 @@ public sealed class ReplicationSender : IAsyncDisposable
     /// (D-32) and rebuilds the channel/producer/sender triple from scratch (see the <c>_channel</c>
     /// field comment for why reuse across attempts is unsafe). A connection-fault exception
     /// (<see cref="IOException"/>/<see cref="SocketException"/>/<see cref="ObjectDisposedException"/>/
-    /// <see cref="EndOfStreamException"/>), whether thrown during the connect/handshake or
+    /// <see cref="EndOfStreamException"/>/<see cref="ProtocolException"/>), whether thrown during the connect/handshake or
     /// surfaced from a failed producer/sender task, means "this attempt is over, retry after
     /// <see cref="ReconnectDelay"/>" -- never "give up." <see cref="OperationCanceledException"/>
     /// means normal teardown and returns immediately, without scheduling a retry.
@@ -353,6 +353,27 @@ public sealed class ReplicationSender : IAsyncDisposable
             }
             catch (ObjectDisposedException)
             {
+                attemptFailed = true;
+            }
+            catch (ProtocolException)
+            {
+                // MessageFraming raises this for a corrupt/out-of-range length prefix, an
+                // undeserializable JSON payload, or an outgoing payload over
+                // MessageFraming.MaxFrameBytes. The reachable call sites in this type are
+                // SendHelloAsync's ReadMessageAsync<CacheResponse> on the handshake read
+                // (ConnectAndHandshakeAsync) and RunSenderAsync's WriteMessageAsync on the
+                // replicated write. ProtocolException derives directly from Exception, not from
+                // IOException, so it would otherwise escape every clause above -- CR-01. Treated
+                // exactly like any other connection-level fault: this attempt is over, retry
+                // after ReconnectDelay, never "give up."
+                //
+                // Accepted consequence (deliberate, not an oversight): an op that is
+                // *permanently* unsendable -- a value whose serialized CacheRequest frame exceeds
+                // MaxFrameBytes -- will now be retried indefinitely at the ReconnectDelay cadence
+                // rather than skipped, because this type has no per-op dead-letter or skip
+                // mechanism, and adding one would be a design change well past D-28's scope. The
+                // alternative -- letting the supervisor die -- is strictly worse, since it takes
+                // down replication for every *other* op too.
                 attemptFailed = true;
             }
             finally
@@ -458,7 +479,10 @@ public sealed class ReplicationSender : IAsyncDisposable
     /// message-framing write call site exists in this type, inside this task, which is the only
     /// reader of a <c>SingleReader = true</c> channel. A socket error now ends *this attempt*
     /// rather than this sender's life (D-28 supersedes D-23): nothing is swallowed here --
-    /// <see cref="IOException"/>/<see cref="ObjectDisposedException"/>/<see cref="SocketException"/>
+    /// <see cref="IOException"/>/<see cref="ObjectDisposedException"/>/<see cref="SocketException"/>/
+    /// <see cref="ProtocolException"/> (reached here via an oversized frame rather than a corrupt
+    /// one -- <see cref="MessageFraming.WriteMessageAsync{T}"/> throws when the serialized
+    /// payload exceeds <see cref="MessageFraming.MaxFrameBytes"/>)
     /// propagate out of this task so the supervisor loop's own try/catch
     /// (<see cref="RunConnectionLoopAsync"/>) is the single place that decides "this attempt is
     /// over, retry." Only <see cref="OperationCanceledException"/> (normal per-attempt teardown)
