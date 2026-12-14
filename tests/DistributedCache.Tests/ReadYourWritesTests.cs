@@ -197,4 +197,60 @@ public class ReadYourWritesTests : IClassFixture<NodeClusterFixture>
             _fixture.ReplicaB.BeforeHandle = null;
         }
     }
+
+    [Fact]
+    public async Task GetWhoseTokenNeverCatchesUp_ReturnsNotCaughtUpAndLeavesTheConnectionUsable()
+    {
+        var releaseGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15)); // Deadlock guard only.
+
+        // Installed before this fact's write, so the write below can never slip through unpaused.
+        // No BeforeHandle installed here -- unlike the lagging-replica fact above, this one must
+        // keep the gate shut for the whole GET; that is the entire point.
+        _fixture.SenderToB.BeforeSend = _ => releaseGate.Task;
+
+        try
+        {
+            var primaryClient = await _fixture.ConnectAsync(NodePorts.Primary);
+            var set = await primaryClient.SetAsync("ryw-timeout", "fresh", cts.Token);
+            Assert.Equal(ResponseStatus.Ok, set.Status);
+            Assert.True(set.Seq > 0);
+
+            var replicaBClient = await _fixture.ConnectAsync(NodePorts.ReplicaB);
+            Assert.False(_fixture.ReplicaB.Store.TryGetEntry("ryw-timeout", out _));
+            replicaBClient.RecordWrittenSeq(set.Seq);
+
+            var timedOut = await replicaBClient.GetAsync("ryw-timeout", cts.Token);
+
+            // D-40: this is a returned status, checked by the caller like NotFound/NotPrimary,
+            // never a thrown exception -- and the fact completing at all (rather than tripping
+            // the 15-second deadlock guard) is itself the proof that the wait is bounded by
+            // NodeServer.ReadYourWritesTimeout, ROADMAP Phase 5 success criterion 3. No assertion
+            // on elapsed wall-clock time anywhere: measuring the duration would reintroduce
+            // exactly the timing-based test synchronization CLAUDE.md bans. The boundedness is
+            // proven by termination, and the specific bound is a named production constant, not
+            // a test expectation.
+            Assert.Equal(ResponseStatus.NotCaughtUp, timedOut.Status);
+            Assert.Null(timedOut.Value);
+
+            // Release and prove the failure was transient, not terminal.
+            releaseGate.TrySetResult();
+            _fixture.SenderToB.BeforeSend = null;
+
+            await _fixture.ReplicaB.Store.WaitForAppliedSeqAsync(set.Seq, cts.Token);
+
+            // Reusing the SAME replicaBClient instance with no reconnect is the point: a
+            // NotCaughtUp is a per-request outcome, not a connection fault -- the same property
+            // ReplicaRejectsWritesTests already establishes for NotPrimary (D-13).
+            var retried = await replicaBClient.GetAsync("ryw-timeout", cts.Token);
+            Assert.Equal(ResponseStatus.Ok, retried.Status);
+            Assert.Equal("fresh", retried.Value);
+            Assert.Equal(set.Seq, retried.Seq);
+        }
+        finally
+        {
+            releaseGate.TrySetResult();
+            _fixture.SenderToB.BeforeSend = null;
+        }
+    }
 }
