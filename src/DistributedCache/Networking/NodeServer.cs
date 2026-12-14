@@ -24,6 +24,14 @@ namespace DistributedCache.Networking;
 /// every handler task's response through one channel with one dedicated reader enforces that
 /// (CLAUDE.md "What NOT to Use" -- concurrent writes to the same stream corrupt framing).
 /// </para>
+/// <para>
+/// Every *client* request gets exactly one response; a replicated write gets none, by design
+/// (REPL-03 / 03-RESEARCH.md Pitfall 4) -- see <see cref="Handle"/>'s <c>null</c>-return
+/// contract. The per-connection response channel above is <c>Channel.CreateUnbounded</c>, so it
+/// must never receive a message whose reader (the Primary's replication sender, which never
+/// reads this socket) will never read it; an unread ack there is unbounded memory growth, not
+/// merely wasted bytes.
+/// </para>
 /// </summary>
 public sealed class NodeServer
 {
@@ -171,7 +179,7 @@ public sealed class NodeServer
                     // frame -- never await the handler here, or pipelining is lost.
                     _ = Task.Run(async () =>
                     {
-                        CacheResponse response;
+                        CacheResponse? response;
                         try
                         {
                             if (BeforeHandle is not null)
@@ -189,13 +197,20 @@ public sealed class NodeServer
                             response = new CacheResponse(ResponseStatus.Error, null, 0, request.RequestId);
                         }
 
-                        try
+                        // A null response means Handle intentionally produced no reply (a
+                        // replicated apply -- see Handle's doc comment). Skip the enqueue
+                        // entirely: this channel is Channel.CreateUnbounded, and nobody will ever
+                        // read a reply nobody is waiting for.
+                        if (response is not null)
                         {
-                            await responses.Writer.WriteAsync(response, ct).ConfigureAwait(false);
-                        }
-                        catch (ChannelClosedException)
-                        {
-                            // Connection already tearing down -- nothing to deliver to.
+                            try
+                            {
+                                await responses.Writer.WriteAsync(response, ct).ConfigureAwait(false);
+                            }
+                            catch (ChannelClosedException)
+                            {
+                                // Connection already tearing down -- nothing to deliver to.
+                            }
                         }
                     }, ct);
                 }
@@ -224,10 +239,27 @@ public sealed class NodeServer
     /// straight to <see cref="KeyValueStore.TryGetEntry"/> -- it must never reach
     /// <see cref="KeyValueStore.ApplyLocal"/>/<c>ApplyReplicated</c>, both of which throw
     /// <see cref="ArgumentOutOfRangeException"/> for <see cref="Op.Get"/> by design (Phase 1 D-09).
-    /// Only after that branch returns does a Replica get rejected (D-13/D-14); only after both
-    /// branches return does a Primary's Set/Del reach <see cref="KeyValueStore.ApplyLocal"/>.
+    /// Only after that branch returns does a Replica get rejected or routed to a replicated apply
+    /// (D-13/D-14, A1); only after both branches return does a Primary's Set/Del reach
+    /// <see cref="KeyValueStore.ApplyLocal"/>.
+    ///
+    /// <para>
+    /// A <c>null</c> return means "this request intentionally gets no reply." The only producer
+    /// of <c>null</c> is a replicated write (<c>Seq &gt; 0</c>, D-02's dual-purpose field) landing
+    /// on a Replica connection -- the Primary's replication sender never reads that socket, so
+    /// enqueueing an ack there would queue bytes nobody drains (A2 / REPL-03 / 03-RESEARCH.md
+    /// Pitfall 4).
+    /// </para>
+    /// <para>
+    /// Accepted v1 limitation (T-03-04): a caller that hand-crafts a <see cref="CacheRequest"/>
+    /// with a nonzero <c>Seq</c> straight to a Replica's port is indistinguishable from the
+    /// Primary's own replication traffic, because no connection-identity or authentication
+    /// mechanism exists anywhere in this project (explicitly out of scope per
+    /// CLAUDE.md/PROJECT.md). This is a stated v1 simplification to be carried into DESIGN.md in
+    /// Phase 6 (GUAR-01/DOC-02), not a gap to fix here.
+    /// </para>
     /// </summary>
-    private CacheResponse Handle(CacheRequest request)
+    private CacheResponse? Handle(CacheRequest request)
     {
         if (request.Op == Op.Get)
         {
@@ -238,12 +270,22 @@ public sealed class NodeServer
 
         if (!_isPrimary)
         {
-            // D-13/D-14: reject, keep the connection open, same RequestId.
+            if (request.Seq > 0)
+            {
+                // A1: a nonzero Seq on a Replica connection is a replicated write carrying the
+                // Primary's already-assigned seq -- apply it and reply with nothing. The bool
+                // return (false == "already applied, idempotent no-op", CONV-02) is a correct
+                // outcome, not an error, so it is deliberately discarded here.
+                _store.ApplyReplicated(request.Op, request.Key, request.Value, request.Seq);
+                return null;
+            }
+
+            // D-13/D-14: a real client write (Seq == 0) is rejected, connection stays open.
             return new CacheResponse(ResponseStatus.NotPrimary, null, 0, request.RequestId);
         }
 
-        // PRIM-01: apply locally and ack with the assigned seq immediately -- no replica contact
-        // anywhere in this file; that code does not exist until Phase 3.
+        // PRIM-01: apply locally and ack with the assigned seq immediately, regardless of
+        // whatever Seq the caller sent -- the Primary always owns its own seq allocation.
         var seq = _store.ApplyLocal(request.Op, request.Key, request.Value);
         return new CacheResponse(ResponseStatus.Ok, request.Value, seq, request.RequestId);
     }
