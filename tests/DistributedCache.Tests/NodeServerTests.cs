@@ -13,10 +13,12 @@ namespace DistributedCache.Tests;
 /// Primary-assigned (<c>Seq &gt; 0</c>) Set/Del to <c>ApplyReplicated</c> with no response frame
 /// (A1/A2), while still rejecting a real client write (<c>Seq == 0</c>) with
 /// <see cref="ResponseStatus.NotPrimary"/>, and that the Primary itself still allocates its own
-/// seq regardless of what <c>Seq</c> a caller sends. Deliberately uses a raw
-/// <see cref="TcpClient"/> rather than a <c>CacheClient</c> -- these are white-box protocol
-/// facts that must send a nonzero <c>Seq</c> on a write, which no sanctioned
-/// <see cref="CacheClient"/> call can ever do. No <c>Task.Delay</c>/<c>Thread.Sleep</c>
+/// seq regardless of what <c>Seq</c> a caller sends. Since plan 04-01, also proves CONV-01's
+/// answerer half: a Replica reports its own <c>LastAppliedSeq</c> in a Hello response's
+/// <c>Seq</c> field, without being rejected as <see cref="ResponseStatus.NotPrimary"/>.
+/// Deliberately uses a raw <see cref="TcpClient"/> rather than a <c>CacheClient</c> -- these are
+/// white-box protocol facts that must send a nonzero <c>Seq</c> on a write (or a Hello, which no
+/// sanctioned <see cref="CacheClient"/> call can ever send). No <c>Task.Delay</c>/<c>Thread.Sleep</c>
 /// anywhere -- all synchronization is the awaited framing calls themselves or
 /// <see cref="KeyValueStore.WaitForAppliedSeqAsync"/>; <see cref="CancellationTokenSource"/>
 /// timeouts here are only deadlock guards, not the primary synchronization mechanism.
@@ -149,6 +151,47 @@ public class NodeServerTests
 
             Assert.True(server.Store.TryGetEntry("alpha", out var entry));
             Assert.Equal(1, entry.Seq);
+        }
+        finally
+        {
+            await server.StopAsync(TimeSpan.FromSeconds(2));
+        }
+    }
+
+    /// <summary>
+    /// Proves CONV-01's answerer half over a real socket: a Replica reports its own
+    /// <c>LastAppliedSeq</c> in the Hello response's <c>Seq</c> field (D-02's dual-purpose
+    /// field), and does so without being rejected as <see cref="ResponseStatus.NotPrimary"/> --
+    /// Hello is answered ahead of the role check in <c>Handle</c>. Also proves the D-31 test
+    /// seam: <see cref="NodeServer.ActiveClientsSnapshot"/> surfaces the accepted connection.
+    /// </summary>
+    [Fact]
+    public async Task Hello_OnReplicaOverRawSocket_RepliesWithThatNodesLastAppliedSeq()
+    {
+        var server = new NodeServer(isPrimary: false, new KeyValueStore(), NodePorts.ReplicaB);
+        server.Start();
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            server.Store.ApplyReplicated(Op.Set, "seeded", "v", seq: 7);
+
+            using var client = new TcpClient();
+            await client.ConnectAsync(IPAddress.Loopback, NodePorts.ReplicaB, cts.Token);
+            var stream = client.GetStream();
+
+            var request = new CacheRequest(Op.Hello, "", null, 0, 42);
+            await MessageFraming.WriteMessageAsync(stream, request, cts.Token);
+            var response = await MessageFraming.ReadMessageAsync<CacheResponse>(stream, cts.Token);
+
+            Assert.NotNull(response);
+            Assert.Equal(ResponseStatus.Ok, response!.Status);
+            Assert.Equal(7, response.Seq);
+            Assert.Equal(42, response.RequestId);
+
+            var activeClients = server.ActiveClientsSnapshot;
+            Assert.Single(activeClients);
+            Assert.True(activeClients[0].Connected);
         }
         finally
         {

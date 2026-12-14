@@ -4,15 +4,25 @@ using System.Text.Json.Serialization;
 namespace DistributedCache.Protocol;
 
 /// <summary>
-/// The three operations this cache supports. Shared by both client-facing requests
-/// and primary-to-replica replication ops (PROTO-02, D-01) -- there is no separate
-/// replication-op enum.
+/// The four operations this cache supports: three cache operations (<see cref="Set"/>,
+/// <see cref="Del"/>, <see cref="Get"/>) and one replication handshake (<see cref="Hello"/>).
+/// Shared by both client-facing requests and primary-to-replica replication ops (PROTO-02,
+/// D-01) -- there is no separate replication-op enum.
 /// </summary>
 public enum Op
 {
     Set,
     Del,
-    Get
+    Get,
+
+    // Phase 4 addition -- appended last (mirrors D-14's ResponseStatus.NotPrimary precedent),
+    // so Set/Del/Get's existing ordinals (0/1/2) stay stable. Sent by the Primary's
+    // ReplicationSender on every (re)connect attempt (CONV-01); the receiving node's
+    // NodeServer.Handle() answers with its own KeyValueStore.LastAppliedSeq carried in the
+    // response's Seq field (D-02's dual-purpose Seq convention, reused rather than adding a
+    // new field or a second message type). The Hello request itself carries no payload: Key
+    // is the empty string, Value is null, and the request's own Seq is ignored by the receiver.
+    Hello
 }
 
 /// <summary>
@@ -33,9 +43,9 @@ public enum ResponseStatus
 
 /// <summary>
 /// The ONE shared message schema for both client-facing traffic and primary-to-replica
-/// replication (PROTO-02, D-01). Do not add a second request/replication type -- every
-/// future phase (including Phase 4's Hello{lastAppliedSeq} handshake) expresses itself
-/// as a value on this same record.
+/// replication (PROTO-02, D-01). Do not add a second request/replication type -- Phase 4's
+/// <see cref="Op.Hello"/> handshake is the concrete, now-shipped instance of that promise:
+/// it expresses itself as a value on this same record rather than a new message type.
 ///
 /// <para>
 /// <b>Seq is dual-purpose (D-02):</b> on a <see cref="Op.Set"/>/<see cref="Op.Del"/> request
@@ -44,7 +54,9 @@ public enum ResponseStatus
 /// to a Replica, <c>Seq</c> carries that already-assigned sequence number. On a
 /// <see cref="Op.Get"/> request, <c>Seq</c> carries the client's own last-written sequence
 /// number, acting as the read-token for the read-your-writes guarantee (RYW-01/RYW-02) --
-/// it is never a separate "ReadToken" field.
+/// it is never a separate "ReadToken" field. On an <see cref="Op.Hello"/> request, <c>Seq</c>
+/// is unused; on the <see cref="CacheResponse"/> to a Hello, <c>Seq</c> carries the answering
+/// node's own <c>LastAppliedSeq</c>.
 /// </para>
 /// <para>
 /// <b>Value is null for Del and Get (D-03):</b> a plain convention, not a special case in
