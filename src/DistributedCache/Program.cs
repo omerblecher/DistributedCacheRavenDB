@@ -15,6 +15,20 @@ Console.WriteLine($"Primary  listening on 127.0.0.1:{primary.Port}");
 Console.WriteLine($"ReplicaB listening on 127.0.0.1:{replicaB.Port}");
 Console.WriteLine($"ReplicaC listening on 127.0.0.1:{replicaC.Port}");
 
+using var cts = new CancellationTokenSource();
+
+// Only the Primary creates ReplicationSenders (D-22: no reconnect loop, no replica-initiated
+// connection in this phase; Phase 4's CONV-01 handshake is where a replica first speaks first).
+// Both senders follow the Primary's own KeyValueStore -- its op log is what they replicate from.
+var senderToB = new ReplicationSender(primary.Store, "ReplicaB");
+var senderToC = new ReplicationSender(primary.Store, "ReplicaC");
+
+await senderToB.StartAsync(NodePorts.ReplicaB, cts.Token);
+await senderToC.StartAsync(NodePorts.ReplicaC, cts.Token);
+
+Console.WriteLine($"Primary -> ReplicaB replication connected (channel capacity {ReplicationSender.ChannelCapacity})");
+Console.WriteLine($"Primary -> ReplicaC replication connected (channel capacity {ReplicationSender.ChannelCapacity})");
+
 var shutdown = new TaskCompletionSource();
 Console.CancelKeyPress += (_, e) =>
 {
@@ -23,6 +37,10 @@ Console.CancelKeyPress += (_, e) =>
 };
 
 await shutdown.Task;
+
+cts.Cancel();
+await senderToB.DisposeAsync();
+await senderToC.DisposeAsync();
 
 var timeout = TimeSpan.FromSeconds(2);
 await Task.WhenAll(
