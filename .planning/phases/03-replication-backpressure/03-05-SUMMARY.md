@@ -117,3 +117,13 @@ None -- no external service configuration required.
 ---
 *Phase: 03-replication-backpressure*
 *Completed: 2026-12-14*
+
+## Self-Check: PASSED
+
+- FOUND: tests/DistributedCache.Tests/ReplicationBackpressureTests.cs
+- FOUND: tests/DistributedCache.Tests/ReplicationDisconnectedReplicaTests.cs
+- FOUND: src/DistributedCache/Networking/NodeServer.cs
+- FOUND: .planning/phases/03-replication-backpressure/03-05-SUMMARY.md
+- FOUND commit: 9805bae (Task 1+2)
+- FOUND commit: 3b73833 (Task 3)
+- FOUND commit: f584e4b (SUMMARY)
