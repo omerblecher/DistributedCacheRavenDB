@@ -482,3 +482,8 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# Project-specific
+# RavenDB's own assignment brief; kept on local disk, never committed to a
+# repository the RavenDB team will clone and review.
+RavenDB-Assignment-Distributed-Cache-v2.pdf
