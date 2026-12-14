@@ -103,3 +103,13 @@ None - no external service configuration required.
 ---
 *Phase: 05-read-your-writes*
 *Completed: 2026-12-14*
+
+## Self-Check: PASSED
+
+- FOUND: tests/DistributedCache.Tests/ReadYourWritesSeveredReplicaTests.cs
+- FOUND: tests/DistributedCache.Tests/ReadYourWritesStoppedReplicaTests.cs
+- FOUND: .planning/phases/05-read-your-writes/05-03-SUMMARY.md
+- FOUND: commit 29aeae5 (Task 1)
+- FOUND: commit 17e7d41 (Task 2)
+- FOUND: commit b8ba5d2 (Task 3)
+- FOUND: commit 480591b (SUMMARY metadata)
