@@ -30,9 +30,9 @@ Requirements for the submitted assignment. Each maps to roadmap phases.
 
 ### Convergence & Reconnect
 
-- [ ] **CONV-01**: On replica reconnect, the replica sends a `Hello{lastAppliedSeq}` handshake; the Primary replays missed operations from its in-memory replay log (or sends a full snapshot) so the replica converges to the Primary's current state
-- [ ] **CONV-02**: Replica apply logic is idempotent — re-delivery of an already-applied sequence number (`seq <= LastAppliedSeq`) is a safe no-op, not a dedup-by-operation-type check
-- [ ] **CONV-03**: The Primary retains its in-memory replay log for the life of the process (no pruning) to support reconnect replay
+- [x] **CONV-01**: On replica reconnect, the replica sends a `Hello{lastAppliedSeq}` handshake; the Primary replays missed operations from its in-memory replay log (or sends a full snapshot) so the replica converges to the Primary's current state
+- [x] **CONV-02**: Replica apply logic is idempotent — re-delivery of an already-applied sequence number (`seq <= LastAppliedSeq`) is a safe no-op, not a dedup-by-operation-type check
+- [x] **CONV-03**: The Primary retains its in-memory replay log for the life of the process (no pruning) to support reconnect replay
 
 ### Read-Your-Writes
 
@@ -121,9 +121,9 @@ Explicitly excluded. Documented to prevent scope creep against the ~400-600 line
 | REPL-01 | Phase 3 | Pending |
 | REPL-02 | Phase 3 | Pending |
 | REPL-03 | Phase 3 | Pending |
-| CONV-01 | Phase 4 | Pending |
-| CONV-02 | Phase 4 | Pending |
-| CONV-03 | Phase 4 | Pending |
+| CONV-01 | Phase 4 | Complete |
+| CONV-02 | Phase 4 | Complete |
+| CONV-03 | Phase 4 | Complete |
 | RYW-01 | Phase 5 | Pending |
 | RYW-02 | Phase 5 | Pending |
 | RYW-03 | Phase 5 | Pending |
