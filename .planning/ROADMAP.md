@@ -113,7 +113,7 @@ Plans:
   2. Re-delivering an operation whose sequence number is `<= LastAppliedSeq` on a replica is a safe no-op regardless of whether the operation is a SET or a DEL — verified without any per-operation-type dedup logic
   3. A replica reconnecting after many writes catches up fully with no gaps, confirming the Primary's in-memory replay log retains every applied operation for the life of the process
 
-**Plans**: 3 plans
+**Plans**: 5 plans (3 original + 2 gap-closure)
 
 Plans:
 **Wave 1**
@@ -127,6 +127,14 @@ Plans:
 **Wave 3** *(blocked on Wave 2 completion)*
 
 - [x] 04-03-PLAN.md — Reconnect-and-gapless-catch-up proof, socket-level SET/DEL re-delivery no-op proof, and the D-22/D-23 stale-comment sweep (CONV-01, CONV-02, CONV-03)
+
+**Wave 4** *(gap closure — blocked on Wave 3 completion; closes 04-VERIFICATION.md gap 2 / CR-01)*
+
+- [ ] 04-04-PLAN.md — Catch `ProtocolException` in `ReplicationSender`'s retry-forever supervisor so a malformed/oversized frame is retried instead of permanently killing the reconnect loop, plus a malformed-Hello regression fact (CONV-01, CONV-03)
+
+**Wave 5** *(gap closure — blocked on Wave 4 completion; closes 04-VERIFICATION.md gap 1 / CR-02)*
+
+- [ ] 04-05-PLAN.md — Exclude `Op.Hello` from `NodeServer`'s inline replicated-apply fast path so a nonzero-`Seq` Hello is answered instead of silently discarded, plus a raw-socket regression fact (CONV-01)
 
 ### Phase 5: Read-Your-Writes
 
