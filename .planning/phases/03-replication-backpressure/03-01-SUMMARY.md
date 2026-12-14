@@ -119,3 +119,15 @@ None - no external service configuration required.
 ---
 *Phase: 03-replication-backpressure*
 *Completed: 2026-12-14*
+
+## Self-Check: PASSED
+
+- FOUND: tests/DistributedCache.Tests/ReplicationTests.cs
+- FOUND: tests/DistributedCache.Tests/ReplicationBackpressureTests.cs
+- FOUND: src/DistributedCache/Storage/KeyValueStore.cs
+- FOUND: tests/DistributedCache.Tests/KeyValueStoreTests.cs
+- FOUND: .planning/phases/03-replication-backpressure/03-01-SUMMARY.md
+- FOUND commit: ddff008 (Task 1)
+- FOUND commit: 30ac0f3 (Task 2)
+- FOUND commit: ed8e8a3 (Task 3)
+- FOUND commit: 83d0c78 (SUMMARY.md)
