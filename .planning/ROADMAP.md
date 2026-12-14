@@ -15,7 +15,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Wire Protocol & In-Memory Store** - Length-prefixed framing and a thread-safe, sequence-stamped key-value store, fully unit-testable with no sockets yet (completed 2026-12-13)
 - [x] **Phase 2: Node Listeners — Primary Writes & Local Reads** - Primary and Replica nodes accept real TCP connections; Primary applies writes locally and acks immediately; every node serves GET from its own store (completed 2026-12-13)
-- [ ] **Phase 3: Replication & Backpressure** - Primary replicates every write to both Replicas over persistent per-replica channels with bounded, isolated backpressure
+- [x] **Phase 3: Replication & Backpressure** - Primary replicates every write to both Replicas over persistent per-replica channels with bounded, isolated backpressure (completed 2026-12-14)
 - [ ] **Phase 4: Convergence & Reconnect** - A disconnected replica that reconnects re-syncs to the Primary's current state via handshake-and-replay, tolerating idempotent re-delivery
 - [ ] **Phase 5: Read-Your-Writes** - A client that writes to the Primary and immediately reads from any node never observes a state older than its own write, even under replication delay or a degraded replica
 - [ ] **Phase 6: Stress Testing, Documentation & Delivery** - Every guarantee is proven under concurrent/adversarial load, documented in DESIGN.md/README.md, and delivered via a clean build with real incremental commit history
@@ -100,7 +100,7 @@ Plans:
 
 **Wave 4** *(blocked on Wave 3 completion)*
 
-- [ ] 03-05-PLAN.md — REPL-02 isolation proof, REPL-03 fixed-capacity proof, and the D-23 disconnected-replica proof (REPL-02, REPL-03)
+- [x] 03-05-PLAN.md — REPL-02 isolation proof, REPL-03 fixed-capacity proof, and the D-23 disconnected-replica proof (REPL-02, REPL-03)
 
 ### Phase 4: Convergence & Reconnect
 
@@ -155,7 +155,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 |-------|----------------|--------|-----------|
 | 1. Wire Protocol & In-Memory Store | 2/2 | Complete   | 2026-12-13 |
 | 2. Node Listeners — Primary Writes & Local Reads | 3/3 | Complete   | 2026-12-13 |
-| 3. Replication & Backpressure | 4/5 | In Progress|  |
+| 3. Replication & Backpressure | 5/5 | Complete   | 2026-12-14 |
 | 4. Convergence & Reconnect | 0/TBD | Not started | - |
 | 5. Read-Your-Writes | 0/TBD | Not started | - |
 | 6. Stress Testing, Documentation & Delivery | 0/TBD | Not started | - |
