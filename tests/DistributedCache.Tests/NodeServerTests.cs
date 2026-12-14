@@ -9,12 +9,17 @@ namespace DistributedCache.Tests;
 
 /// <summary>
 /// Raw-socket proof that the Primary listener acks a SET with the sequence number its own store
-/// assigned (PRIM-01). Deliberately uses a raw <see cref="TcpClient"/> rather than a
-/// <c>CacheClient</c> (which does not exist yet) -- this isolates the server from any future
-/// client bug, and it is the one test in this phase that does so. No
-/// <c>Task.Delay</c>/<c>Thread.Sleep</c> anywhere -- all synchronization is the awaited framing
-/// calls themselves; <see cref="CancellationTokenSource"/> timeouts here are only deadlock
-/// guards, not the primary synchronization mechanism.
+/// assigned (PRIM-01), and -- since plan 03-02 -- that a Replica connection routes a
+/// Primary-assigned (<c>Seq &gt; 0</c>) Set/Del to <c>ApplyReplicated</c> with no response frame
+/// (A1/A2), while still rejecting a real client write (<c>Seq == 0</c>) with
+/// <see cref="ResponseStatus.NotPrimary"/>, and that the Primary itself still allocates its own
+/// seq regardless of what <c>Seq</c> a caller sends. Deliberately uses a raw
+/// <see cref="TcpClient"/> rather than a <c>CacheClient</c> -- these are white-box protocol
+/// facts that must send a nonzero <c>Seq</c> on a write, which no sanctioned
+/// <see cref="CacheClient"/> call can ever do. No <c>Task.Delay</c>/<c>Thread.Sleep</c>
+/// anywhere -- all synchronization is the awaited framing calls themselves or
+/// <see cref="KeyValueStore.WaitForAppliedSeqAsync"/>; <see cref="CancellationTokenSource"/>
+/// timeouts here are only deadlock guards, not the primary synchronization mechanism.
 /// </summary>
 [Collection("NodeCluster")]
 [Trait("Category", "Integration")]
@@ -44,6 +49,105 @@ public class NodeServerTests
 
             Assert.True(server.Store.TryGetEntry("alpha", out var entry));
             Assert.Equal("one", entry.Value);
+            Assert.Equal(1, entry.Seq);
+        }
+        finally
+        {
+            await server.StopAsync(TimeSpan.FromSeconds(2));
+        }
+    }
+
+    [Fact]
+    public async Task Set_WithPrimaryAssignedSeqOnReplicaOverRawSocket_AppliesToReplicaStore()
+    {
+        var server = new NodeServer(isPrimary: false, new KeyValueStore(), NodePorts.ReplicaB);
+        server.Start();
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            using var client = new TcpClient();
+            await client.ConnectAsync(IPAddress.Loopback, NodePorts.ReplicaB, cts.Token);
+            var stream = client.GetStream();
+
+            var request = new CacheRequest(Op.Set, "repl-key", "repl-value", Seq: 7, RequestId: 100);
+            await MessageFraming.WriteMessageAsync(stream, request, cts.Token);
+
+            await server.Store.WaitForAppliedSeqAsync(7, cts.Token);
+
+            Assert.True(server.Store.TryGetEntry("repl-key", out var entry));
+            Assert.Equal("repl-value", entry.Value);
+            Assert.Equal(7, entry.Seq);
+            Assert.Equal(7, server.Store.LastAppliedSeq);
+        }
+        finally
+        {
+            await server.StopAsync(TimeSpan.FromSeconds(2));
+        }
+    }
+
+    [Fact]
+    public async Task Set_WithPrimaryAssignedSeqOnReplica_SendsNoResponseFrameAtAll()
+    {
+        var server = new NodeServer(isPrimary: false, new KeyValueStore(), NodePorts.ReplicaC);
+        server.Start();
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            using var client = new TcpClient();
+            await client.ConnectAsync(IPAddress.Loopback, NodePorts.ReplicaC, cts.Token);
+            var stream = client.GetStream();
+
+            // Replicated write first -- establish it was fully handled by waiting on the store's
+            // own applied-seq signal rather than a "nothing arrived" timeout.
+            var replicatedRequest = new CacheRequest(Op.Set, "silent", "v", Seq: 9, RequestId: 100);
+            await MessageFraming.WriteMessageAsync(stream, replicatedRequest, cts.Token);
+            await server.Store.WaitForAppliedSeqAsync(9, cts.Token);
+
+            // A real client write next, on the SAME connection. Exactly one response frame is
+            // ever produced by this test: if the replicated write above had wrongly enqueued an
+            // ack, THIS read would return that ack (RequestId == 100) instead of the client
+            // write's NotPrimary (RequestId == 101) -- D-16's fan-in channel delivers responses
+            // out of order, so this single-read assertion holds regardless of delivery order.
+            // The per-connection response channel is Channel.CreateUnbounded; an unread ack
+            // there is unbounded memory growth, not merely wasted bytes (REPL-03 / Pitfall 4).
+            var clientRequest = new CacheRequest(Op.Set, "client-write", "v2", Seq: 0, RequestId: 101);
+            await MessageFraming.WriteMessageAsync(stream, clientRequest, cts.Token);
+            var response = await MessageFraming.ReadMessageAsync<CacheResponse>(stream, cts.Token);
+
+            Assert.NotNull(response);
+            Assert.Equal(101, response!.RequestId);
+            Assert.Equal(ResponseStatus.NotPrimary, response.Status);
+        }
+        finally
+        {
+            await server.StopAsync(TimeSpan.FromSeconds(2));
+        }
+    }
+
+    [Fact]
+    public async Task Set_WithNonZeroSeqOnPrimaryOverRawSocket_StillAssignsThePrimarysOwnSeq()
+    {
+        var server = new NodeServer(isPrimary: true, new KeyValueStore(), NodePorts.Primary);
+        server.Start();
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            using var client = new TcpClient();
+            await client.ConnectAsync(IPAddress.Loopback, NodePorts.Primary, cts.Token);
+            var stream = client.GetStream();
+
+            var request = new CacheRequest(Op.Set, "alpha", "one", Seq: 99, RequestId: 1);
+            await MessageFraming.WriteMessageAsync(stream, request, cts.Token);
+            var response = await MessageFraming.ReadMessageAsync<CacheResponse>(stream, cts.Token);
+
+            Assert.NotNull(response);
+            Assert.Equal(ResponseStatus.Ok, response!.Status);
+            Assert.Equal(1, response.Seq);
+
+            Assert.True(server.Store.TryGetEntry("alpha", out var entry));
             Assert.Equal(1, entry.Seq);
         }
         finally
