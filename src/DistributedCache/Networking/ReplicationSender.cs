@@ -43,18 +43,51 @@ public sealed class ReplicationSender : IAsyncDisposable
     /// </summary>
     public const int ChannelCapacity = 256;
 
+    /// <summary>
+    /// Fixed delay between reconnect attempts (D-28). Named rather than a repeated magic
+    /// number so tests and DESIGN.md can both reference it, same reasoning as
+    /// <see cref="ChannelCapacity"/>. Deliberately a flat fixed delay with no exponential
+    /// backoff: for a fixed 3-node loopback topology there is no thundering-herd or
+    /// remote-service-abuse problem for backoff to solve, and a flat delay is one fewer
+    /// parameter to justify in the follow-up conversation.
+    /// </summary>
+    public static readonly TimeSpan ReconnectDelay = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>
+    /// D-29: a replica that stays down produces one throttled log line per this many
+    /// consecutive failed reconnect attempts, instead of one line per attempt at the
+    /// <see cref="ReconnectDelay"/> cadence, so a long outage does not spam stdout.
+    /// </summary>
+    private const int ReconnectLogInterval = 20;
+
     private readonly KeyValueStore _primaryStore;
     private readonly string _replicaName;
 
     // FullMode.Wait (D-24) + SingleWriter=true (D-25, exactly one producer task per replica) +
-    // SingleReader=true (exactly one sender task drains this replica's socket).
-    private readonly Channel<ReplicatedOp> _channel = Channel.CreateBounded<ReplicatedOp>(
+    // SingleReader=true (exactly one sender task drains this replica's socket). Extracted into
+    // a helper (rather than inlined once in a field initializer) because Task 2's reconnect
+    // supervisor must build a brand-new instance on every attempt -- see the field comment below
+    // for why reusing one across attempts is unsafe, not merely "less simple."
+    private static Channel<ReplicatedOp> CreateChannel() => Channel.CreateBounded<ReplicatedOp>(
         new BoundedChannelOptions(ChannelCapacity)
         {
             FullMode = BoundedChannelFullMode.Wait,
             SingleReader = true,
             SingleWriter = true
         });
+
+    // Mutable, and rebuilt via CreateChannel() on every (re)connect attempt -- NOT reused across
+    // attempts. This is the single most important correctness argument in this file: a
+    // reconnect's replay cursor always comes from the replica's freshly-reported
+    // LastAppliedSeq (the Hello handshake, Task 2), so any ops still sitting in a previous
+    // attempt's channel are at arbitrary positions relative to the new replay. Draining a stale
+    // channel ahead of the new replay would deliver higher seqs before lower ones, and
+    // KeyValueStore.ApplyReplicated's `seq <= LastAppliedSeq` idempotency gate would then
+    // silently drop the lower ones -- a permanent gap, the one failure mode replication must
+    // never have. A fresh channel per attempt makes that unreachable by construction rather
+    // than by ordering luck. Initialized here so the field is never null before the first
+    // StartAsync call.
+    private Channel<ReplicatedOp> _channel = CreateChannel();
 
     private CancellationTokenSource? _cts;
     private TcpClient? _tcpClient;
@@ -64,6 +97,12 @@ public sealed class ReplicationSender : IAsyncDisposable
 
     private long _lastSentSeq;
     private int _isConnectionFaulted;
+
+    // D-32: counts connect attempts made AFTER the first. The initial eager dial in StartAsync
+    // does NOT increment this -- 0 means "dialled once at startup and reused ever since," and
+    // any value > 0 means the retry loop genuinely re-dialled. Counts attempts, not successes:
+    // a replica that is down for a long time increments this once per ReconnectDelay.
+    private long _reconnectAttempts;
 
     public ReplicationSender(KeyValueStore primaryStore, string replicaName)
     {
@@ -77,8 +116,24 @@ public sealed class ReplicationSender : IAsyncDisposable
     /// Highest seq this replica's sender task has actually written to the socket (D-27). Mirrors
     /// <see cref="KeyValueStore.LastAppliedSeq"/>'s no-plain-field-read discipline -- the 64-bit
     /// read must be atomic and not reordered relative to the write it describes.
+    ///
+    /// <para>
+    /// Not monotonic across a reconnect: after a reconnect, replay resumes from the replica's
+    /// Hello-reported cursor (Task 2), so this value (and therefore <see cref="Lag"/>) can
+    /// legitimately move backwards at the start of a replay before climbing again.
+    /// </para>
     /// </summary>
     public long LastSentSeq => Interlocked.Read(ref _lastSentSeq);
+
+    /// <summary>
+    /// Number of reconnect attempts made after the initial eager dial in <see cref="StartAsync"/>
+    /// (D-32). <c>0</c> means this replica has been connected since startup with no fault; any
+    /// value <c>&gt; 0</c> means the retry loop has genuinely re-dialled at least once. Counts
+    /// attempts, not successes -- it keeps climbing at the <see cref="ReconnectDelay"/> cadence
+    /// for as long as a replica stays down. Backed by <see cref="Interlocked"/> for the same
+    /// atomic-64-bit-read reasoning as <see cref="LastSentSeq"/>.
+    /// </summary>
+    public long ReconnectAttempts => Interlocked.Read(ref _reconnectAttempts);
 
     /// <summary>
     /// How far this replica is behind the Primary's own applied state (D-27) -- the Primary's
@@ -93,7 +148,17 @@ public sealed class ReplicationSender : IAsyncDisposable
     /// the channel's own tracked depth rather than maintaining a parallel hand-rolled counter,
     /// which would drift out of sync under concurrent producer/sender activity.
     /// </summary>
-    public int ChannelCount => _channel.Reader.CanCount ? _channel.Reader.Count : -1;
+    public int ChannelCount
+    {
+        get
+        {
+            // Read the field into a local once so a concurrent reassignment (a new reconnect
+            // attempt publishing a fresh channel) cannot null-deref or read two different
+            // instances across the CanCount/Count pair below.
+            var channel = _channel;
+            return channel.Reader.CanCount ? channel.Reader.Count : -1;
+        }
+    }
 
     /// <summary>
     /// Whether this replica's channel is currently at its fixed capacity (D-27/REPL-03).
@@ -101,11 +166,12 @@ public sealed class ReplicationSender : IAsyncDisposable
     public bool IsChannelFull => ChannelCount >= ChannelCapacity;
 
     /// <summary>
-    /// Set once the sender task exits on a socket error (D-23) and never cleared -- a faulted
-    /// connection stays faulted for the rest of this process's lifetime in this phase; there is
-    /// no reconnect loop (D-22) to clear it. Backed by <see cref="Interlocked"/>, not a plain
-    /// bool, since it is read from arbitrary caller threads while the sender task may still be
-    /// writing it.
+    /// True while this replica's connection is down or being retried; cleared back to
+    /// <c>false</c> once a reconnect has connected and completed its Hello handshake (D-33).
+    /// This explicitly supersedes D-23's sticky "has ever faulted" meaning, which existed only
+    /// because D-22 deferred the reconnect loop to this phase. Backed by <see cref="Interlocked"/>,
+    /// not a plain bool, because it is now written by the supervisor task (Task 2) and read
+    /// from arbitrary caller threads.
     /// </summary>
     public bool IsConnectionFaulted => Interlocked.CompareExchange(ref _isConnectionFaulted, 0, 0) != 0;
 
@@ -139,8 +205,8 @@ public sealed class ReplicationSender : IAsyncDisposable
                                    // would delay small frames on loopback for no benefit.
         _stream = _tcpClient.GetStream();
 
-        _producerTask = Task.Run(() => RunProducerAsync(_cts.Token));
-        _senderTask = Task.Run(() => RunSenderAsync(_stream, _cts.Token));
+        _producerTask = Task.Run(() => RunProducerAsync(0, _channel, _cts.Token));
+        _senderTask = Task.Run(() => RunSenderAsync(_stream, _channel, _cts.Token));
     }
 
     /// <summary>
@@ -150,13 +216,22 @@ public sealed class ReplicationSender : IAsyncDisposable
     /// the same unbounded growth from "channel contents" to "task count," one permanently-blocked
     /// task plus its captured op accumulating per write issued against a stuck replica.
     /// </summary>
-    private async Task RunProducerAsync(CancellationToken ct)
+    /// <param name="fromSeqExclusive">
+    /// The last seq already consumed on this attempt -- the replica's Hello-reported cursor
+    /// (Task 2), not always <c>0</c>.
+    /// </param>
+    /// <param name="channel">
+    /// This attempt's channel, passed explicitly rather than read from the <c>_channel</c>
+    /// field, so a lingering task from a previous attempt can never write into the current
+    /// attempt's channel and violate <c>SingleWriter = true</c>.
+    /// </param>
+    private async Task RunProducerAsync(long fromSeqExclusive, Channel<ReplicatedOp> channel, CancellationToken ct)
     {
         try
         {
-            await foreach (var op in _primaryStore.FollowFromAsync(0, ct).ConfigureAwait(false))
+            await foreach (var op in _primaryStore.FollowFromAsync(fromSeqExclusive, ct).ConfigureAwait(false))
             {
-                await _channel.Writer.WriteAsync(op, ct).ConfigureAwait(false);
+                await channel.Writer.WriteAsync(op, ct).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException)
@@ -178,11 +253,11 @@ public sealed class ReplicationSender : IAsyncDisposable
     /// on its own <c>WriteAsync</c> -- "disconnected" and "fully backpressured" become the same
     /// observable state by construction, with no separate detection branch anywhere.
     /// </summary>
-    private async Task RunSenderAsync(Stream stream, CancellationToken ct)
+    private async Task RunSenderAsync(Stream stream, Channel<ReplicatedOp> channel, CancellationToken ct)
     {
         try
         {
-            await foreach (var op in _channel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+            await foreach (var op in channel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
             {
                 if (BeforeSend is not null)
                 {
