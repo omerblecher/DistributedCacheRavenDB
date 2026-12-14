@@ -12,16 +12,15 @@ A correct, defensible 3-node cache that satisfies the assignment's stated guaran
 
 ### Validated
 
-(None yet — ship to validate)
+- Primary accepts `SET`/`DEL`, applies locally, replicates to both replicas over TCP — Validated in Phase 3: Replication & Backpressure
+- Backpressure: nodes never accumulate unbounded pending messages in memory — Validated in Phase 3: Replication & Backpressure (bounded per-replica channel, capacity 256, `Wait` backpressure; a slow/disconnected replica cannot degrade the Primary, the other replica, or local reads)
 
 ### Active
 
 - [ ] 3-node fixed topology: 1 Primary (writer), 2 Replicas (readers), all in-process over loopback TCP
 - [ ] Custom wire protocol with correct stream framing (length-prefixed or equivalent) over raw `TcpClient`/`TcpListener`/`Socket`
-- [ ] Primary accepts `SET`/`DEL`, applies locally, replicates to both replicas over TCP
 - [ ] Any node (primary or replica) serves `GET` from its local in-memory store
 - [ ] Safe concurrent handling of simultaneous client reads and writes
-- [ ] Backpressure: nodes never accumulate unbounded pending messages in memory
 - [ ] Convergence: replica reconnect after a dropped primary→replica connection re-syncs to primary's state, tolerating re-delivery of already-applied messages (idempotent apply)
 - [ ] Read-your-writes guarantee: a client that writes a key to the Primary and immediately reads it from any Replica never observes a state older than its write
 - [ ] A minimal client class (no CLI/REPL) usable directly from tests
@@ -70,8 +69,9 @@ A correct, defensible 3-node cache that satisfies the assignment's stated guaran
 | .NET 8 (LTS) over .NET 9 | Safest "current supported" choice, widest tooling support | Validated (Phase 1) — builds and tests clean on net8.0 |
 | xUnit over NUnit/MSTest | Most common in modern .NET, strong async support for TCP/concurrency tests | Validated (Phase 1) — 29 tests incl. a 3-row concurrency stress theory, all green |
 | Single-process/loopback topology over separate processes | Explicitly sanctioned shortcut; avoids non-graded process-orchestration code against a tight line budget; makes failure-injection (dropped/reconnected replica links) directly controllable in tests | Validated (Phase 2) — real `TcpListener`/`TcpClient` sockets wired across all 3 in-process nodes on fixed loopback ports; 39 tests pass over real sockets |
-| Target lean ~400-600 lines over pushing toward the 1,500 ceiling | Assignment explicitly prefers defensible code over padded line count | On track — `src/` at 940 lines after Phase 2 of 6 |
+| Target lean ~400-600 lines over pushing toward the 1,500 ceiling | Assignment explicitly prefers defensible code over padded line count | Watch — `src/` at 1,432 lines after Phase 3 of 6 (up from 940 after Phase 2); 3 phases remain against the 1,500 ceiling |
 | Lock-free `ConcurrentDictionary`/`Interlocked` store design | Avoids a lock that could later get accidentally held across socket I/O | Revised (Phase 1) — code review found a real visibility race between concurrent `ApplyLocal` callers; fixed with one narrow lock scoped to pure in-memory allocate+publish, never held across I/O. See `01-REVIEW.md` CR-01. |
+| Per-replica bounded `Channel<T>` (capacity 256, `FullMode.Wait`) with a dedicated producer + sender task | Structurally isolates a slow/disconnected replica from the client-facing apply/ack path — no code-level reference from `NodeServer`/`KeyValueStore` to `ReplicationSender` | Validated (Phase 3) — confirmed by verifier via `grep -c "ReplicationSender"` returning 0 in both files; 52/52 tests pass including backpressure and disconnected-replica proofs |
 
 ## Evolution
 
@@ -91,4 +91,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-13 after Phase 2 completion*
+*Last updated: 2026-12-14 after Phase 3 completion*
