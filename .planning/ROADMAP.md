@@ -178,7 +178,21 @@ Plans:
   6. README.md lets a new developer clone the repo, build it, and run the test suite using only the documented steps
   7. A clean `dotnet build` succeeds from a fresh clone with no missing files or projects, and the git history pushed to https://github.com/omerblecher/DistributedCacheRavenDB shows real incremental commits rather than a single squashed commit
 
-**Plans**: TBD
+**Plans**: 4 plans
+
+Plans:
+**Wave 1**
+
+- [ ] 06-01-PLAN.md — `ConcurrentStressTests`: 24 concurrent client tasks across all 3 nodes proving no deadlock, no lost writes, no faulted tasks, and 3-way (value, seq) convergence on contended keys (TEST-01, TEST-02)
+- [ ] 06-02-PLAN.md — `.gitignore` entry excluding the assignment PDF (D-51) + README.md orientation paragraph and clone/build/test steps (DOC-01, DELIV-01)
+
+**Wave 2** *(blocked on Wave 1 — DESIGN.md names the stress fact by its exact method name)*
+
+- [ ] 06-03-PLAN.md — DESIGN.md: four open decisions in can/cannot-rely-on terms, the 5 designated tests, 9 deliberately-left-out items, awkward testing scenarios, exactly 2 with-more-time items, audited to 700-1,100 words (GUAR-01, DOC-02, TEST-01, TEST-02)
+
+**Wave 3** *(blocked on Wave 2 — fresh-clone check requires every deliverable committed; also D-21 fixed-port serialization: its `dotnet test` run must not overlap 06-01's)*
+
+- [ ] 06-04-PLAN.md — Fresh-clone `dotnet build`/`dotnet test` using only README's documented steps + incremental-history check + user-controlled final push checkpoint (DELIV-01, DELIV-02)
 
 ## Progress
 
@@ -192,4 +206,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 3. Replication & Backpressure | 5/5 | Complete   | 2026-12-14 |
 | 4. Convergence & Reconnect | 5/5 | Complete   | 2026-12-14 |
 | 5. Read-Your-Writes | 3/3 | Complete   | 2026-12-14 |
-| 6. Stress Testing, Documentation & Delivery | 0/TBD | Not started | - |
+| 6. Stress Testing, Documentation & Delivery | 0/4 | Not started | - |
