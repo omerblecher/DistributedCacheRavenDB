@@ -15,8 +15,8 @@ namespace DistributedCache.Networking;
 /// cycle across the lifetime of this instance.
 ///
 /// <para>
-/// This is where D-22 through D-33 land. D-22/D-23 (dial once, sender exits permanently on a
-/// socket error, with no mechanism to recover a faulted connection) are superseded by this
+/// This is where D-22 through D-33 land. D-22/D-23 (dial once, the sender task ends for good on
+/// a socket error, with no mechanism to recover a faulted connection) are superseded by this
 /// phase: D-28 retries a faulted replica forever on a fixed <see cref="ReconnectDelay"/>, with no bounded attempt
 /// count and no terminal permanently-down state; D-29 throttles retry-failure logging so a long
 /// outage does not spam stdout; D-32 exposes <see cref="ReconnectAttempts"/> so tests and

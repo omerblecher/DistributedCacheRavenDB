@@ -100,12 +100,19 @@ public class ReplicationTests : IClassFixture<NodeClusterFixture>
         }
 
         // Five ops delivered with a never-faulted sender and a monotonically advanced
-        // LastSentSeq is the observable evidence that one connection was dialled once at
-        // startup and reused, rather than one connection per write -- there is no reconnect
-        // path in this phase (D-22/D-23), so a faulted sender would have meant permanent
-        // delivery loss, not a silent re-dial.
+        // LastSentSeq is still the observable evidence that one connection was dialled once at
+        // startup and reused, rather than one connection per write -- but the REASON this proves
+        // reuse has changed: a silent re-dial IS possible in this phase (D-28's retry-forever
+        // supervisor), so a never-faulted sender no longer rules one out by itself. The sharper
+        // evidence is below, asserted at zero (D-32): per D-32's counting rule, the initial eager
+        // dial in StartAsync does not increment that counter, so zero means the startup
+        // connection was never re-dialled -- which is now the actual proof of reuse, with
+        // IsConnectionFaulted == false as the corroborating live signal (D-33) rather than the
+        // whole argument.
         Assert.False(_fixture.SenderToB.IsConnectionFaulted);
         Assert.False(_fixture.SenderToC.IsConnectionFaulted);
+        Assert.Equal(0, _fixture.SenderToB.ReconnectAttempts);
+        Assert.Equal(0, _fixture.SenderToC.ReconnectAttempts);
 
         // >= rather than == because this fixture is an IClassFixture shared across the facts in
         // this class, so writes from the other fact may already have advanced LastSentSeq
