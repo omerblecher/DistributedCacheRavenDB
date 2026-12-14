@@ -124,4 +124,77 @@ public class ReadYourWritesTests : IClassFixture<NodeClusterFixture>
             _fixture.ReplicaB.BeforeHandle = null;
         }
     }
+
+    [Fact]
+    public async Task WriteOnPrimaryThenGetFromLaggingReplica_WaitsThenReturnsTheUpToDateValue()
+    {
+        var releaseGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15)); // Deadlock guard only.
+
+        // Installed before this fact's write, so the write below can never slip through unpaused.
+        _fixture.SenderToB.BeforeSend = _ => releaseGate.Task;
+
+        try
+        {
+            var primaryClient = await _fixture.ConnectAsync(NodePorts.Primary);
+            var set = await primaryClient.SetAsync("ryw-lag", "fresh", cts.Token);
+
+            // The ack arriving at all while delivery to B is gated is REPL-02/RYW-03's isolation
+            // already in action.
+            Assert.Equal(ResponseStatus.Ok, set.Status);
+            Assert.True(set.Seq > 0);
+
+            var replicaBClient = await _fixture.ConnectAsync(NodePorts.ReplicaB);
+
+            // Prove B is genuinely behind, two independent ways: store-level, and protocol-level.
+            Assert.False(_fixture.ReplicaB.Store.TryGetEntry("ryw-lag", out _));
+
+            // This pre-check is what makes the fact non-vacuous: it establishes over the real
+            // protocol that B would have answered NotFound for this key at this moment. This
+            // client has written nothing, so its token is still 0 and this GET does not wait.
+            var preGet = await replicaBClient.GetAsync("ryw-lag", cts.Token);
+            Assert.Equal(ResponseStatus.NotFound, preGet.Status);
+
+            // A CacheClient is one connection to one node, so a logical session spanning
+            // Primary-write-then-Replica-read hands its token over explicitly here, while the
+            // single-connection case (the previous fact) needs no such call.
+            replicaBClient.RecordWrittenSeq(set.Seq);
+
+            // Arm the release on B's handler so the gate opens exactly when the tokened GET
+            // arrives. This fires at the top of the dispatched handler task, before HandleAsync
+            // evaluates the wait, so the tokened GET provably reached a still-lagging B before
+            // replication could resume -- a deterministic ordering, not a sleep and not a race on
+            // whether the dangling GET's task has already completed. The request.Seq > 0 filter
+            // is load-bearing: the pre-check GET above (Seq == 0) and every replicated Set/Del
+            // arriving on B's replication connection must not trip the release.
+            _fixture.ReplicaB.BeforeHandle = (request, _) =>
+            {
+                if (request.Op == Op.Get && request.Seq > 0)
+                {
+                    releaseGate.TrySetResult();
+                }
+                return Task.CompletedTask;
+            };
+
+            var get = await replicaBClient.GetAsync("ryw-lag", cts.Token);
+
+            // The core argument: the only reason this is not the NotFound of the pre-check is
+            // that the node waited for its own LastAppliedSeq to reach the token before
+            // answering -- ROADMAP Phase 5 success criterion 2.
+            Assert.Equal(ResponseStatus.Ok, get.Status);
+            Assert.Equal("fresh", get.Value);
+            Assert.Equal(set.Seq, get.Seq);
+
+            // Close the loop so the fixture is left healthy for sibling facts.
+            await _fixture.ReplicaB.Store.WaitForAppliedSeqAsync(set.Seq, cts.Token);
+            Assert.True(_fixture.ReplicaB.Store.TryGetEntry("ryw-lag", out var entry));
+            Assert.Equal("fresh", entry.Value);
+        }
+        finally
+        {
+            releaseGate.TrySetResult();
+            _fixture.SenderToB.BeforeSend = null;
+            _fixture.ReplicaB.BeforeHandle = null;
+        }
+    }
 }
