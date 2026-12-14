@@ -183,8 +183,8 @@ Plans:
 Plans:
 **Wave 1**
 
-- [ ] 06-01-PLAN.md — `ConcurrentStressTests`: 24 concurrent client tasks across all 3 nodes proving no deadlock, no lost writes, no faulted tasks, and 3-way (value, seq) convergence on contended keys (TEST-01, TEST-02)
-- [ ] 06-02-PLAN.md — `.gitignore` entry excluding the assignment PDF (D-51) + README.md orientation paragraph and clone/build/test steps (DOC-01, DELIV-01)
+- [x] 06-01-PLAN.md — `ConcurrentStressTests`: 24 concurrent client tasks across all 3 nodes proving no deadlock, no lost writes, no faulted tasks, and 3-way (value, seq) convergence on contended keys (TEST-01, TEST-02)
+- [x] 06-02-PLAN.md — `.gitignore` entry excluding the assignment PDF (D-51) + README.md orientation paragraph and clone/build/test steps (DOC-01, DELIV-01)
 
 **Wave 2** *(blocked on Wave 1 — DESIGN.md names the stress fact by its exact method name)*
 
@@ -206,4 +206,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 3. Replication & Backpressure | 5/5 | Complete   | 2026-12-14 |
 | 4. Convergence & Reconnect | 5/5 | Complete   | 2026-12-14 |
 | 5. Read-Your-Writes | 3/3 | Complete   | 2026-12-14 |
-| 6. Stress Testing, Documentation & Delivery | 0/4 | Not started | - |
+| 6. Stress Testing, Documentation & Delivery | 2/4 | In Progress|  |
