@@ -22,6 +22,7 @@ public sealed class CacheClient : IAsyncDisposable
     private readonly CancellationTokenSource _readerCts = new();
     private readonly Task _readerTask;
     private long _nextRequestId;
+    private long _lastWrittenSeq;
 
     private CacheClient(TcpClient tcpClient)
     {
@@ -46,30 +47,88 @@ public sealed class CacheClient : IAsyncDisposable
     }
 
     /// <summary>
-    /// Sends a <see cref="Op.Set"/> request and awaits its correlated response.
-    /// <c>Seq</c> is always <c>0</c> here -- it is this phase's documented forward reference,
-    /// not a stub: Phase 5 (RYW-01) makes <see cref="SetAsync"/> record the acked seq into a
-    /// <c>LastWrittenSeq</c> field so a later <see cref="GetAsync"/> can pass it as the
-    /// read-your-writes token. Not implemented now because this phase's requirements are
-    /// PRIM-01/PRIM-02 only.
+    /// This client's read-your-writes token (D-34): the highest seq this <see cref="CacheClient"/>
+    /// has ever been acked for by <see cref="SetAsync"/>/<see cref="DelAsync"/>/
+    /// <see cref="RecordWrittenSeq"/>, attached automatically to every <see cref="GetAsync"/>
+    /// frame. Uses <see cref="Interlocked.Read"/> rather than a plain field read for the same
+    /// atomic-64-bit-read reasoning as <see cref="DistributedCache.Storage.KeyValueStore.LastAppliedSeq"/> and
+    /// <see cref="ReplicationSender.LastSentSeq"/>: the value can be written from the reader
+    /// loop's completion of a pending <see cref="SetAsync"/>/<see cref="DelAsync"/> call while
+    /// read concurrently from another caller's in-flight <see cref="GetAsync"/>.
     /// </summary>
-    public Task<CacheResponse> SetAsync(string key, string value, CancellationToken ct = default)
-        => SendAsync(Op.Set, key, value, 0, ct);
+    public long LastWrittenSeq => Interlocked.Read(ref _lastWrittenSeq);
+
+    /// <summary>
+    /// Forward-only ratchet (D-34): advances <see cref="LastWrittenSeq"/> to <c>seq</c> only if
+    /// <c>seq</c> is higher than the current value -- a late-arriving ack for an earlier write
+    /// must never lower the token. Copies the compare-exchange-to-max loop shape from
+    /// <c>DistributedCache.Storage.KeyValueStore.Apply</c>'s <c>LastAppliedSeq</c>-advance loop.
+    ///
+    /// <para>
+    /// Public, not private: a <see cref="CacheClient"/> is one TCP connection to one node, so a
+    /// logical client session that writes to the Primary and then reads from a Replica spans two
+    /// <see cref="CacheClient"/> instances. This method is how such a session carries its token
+    /// from the connection that was acked to the connection it reads from -- the caller passes
+    /// the write connection's <see cref="LastWrittenSeq"/> (or the raw acked <c>Seq</c>) into the
+    /// read connection's <see cref="RecordWrittenSeq"/> before calling <see cref="GetAsync"/> on
+    /// it. The single-connection case needs no such call: <see cref="SetAsync"/>/
+    /// <see cref="DelAsync"/> record their own acks automatically. A per-connection token rather
+    /// than a shared session object is a deliberate v1 simplification, to be stated in DESIGN.md
+    /// in Phase 6 (GUAR-01).
+    /// </para>
+    /// </summary>
+    public void RecordWrittenSeq(long seq)
+    {
+        long current;
+        do
+        {
+            current = Interlocked.Read(ref _lastWrittenSeq);
+            if (seq <= current)
+            {
+                break;
+            }
+        } while (Interlocked.CompareExchange(ref _lastWrittenSeq, seq, current) != current);
+    }
+
+    /// <summary>
+    /// Sends a <see cref="Op.Set"/> request, awaits its correlated response, and records the
+    /// acked <c>Seq</c> into <see cref="LastWrittenSeq"/> (RYW-01/D-34). Always passes <c>0</c>
+    /// as its own seq argument to <see cref="SendAsync"/> -- a client write request never
+    /// carries a read token; the Primary assigns the seq and returns it in the ack.
+    /// <see cref="RecordWrittenSeq"/> is called unconditionally on the returned response: every
+    /// non-<see cref="ResponseStatus.Ok"/> outcome in this protocol carries <c>Seq == 0</c>,
+    /// which the ratchet treats as a no-op, so no <c>Status</c> branch is needed here.
+    /// </summary>
+    public async Task<CacheResponse> SetAsync(string key, string value, CancellationToken ct = default)
+    {
+        var response = await SendAsync(Op.Set, key, value, 0, ct).ConfigureAwait(false);
+        RecordWrittenSeq(response.Seq);
+        return response;
+    }
 
     /// <summary>
     /// Sends a <see cref="Op.Del"/> request and awaits its correlated response. See
-    /// <see cref="SetAsync"/>'s doc for why <c>Seq</c> is <c>0</c> here until Phase 5.
+    /// <see cref="SetAsync"/>'s doc for the seq/recording discipline -- DEL is a write for
+    /// read-your-writes purposes, exactly like SET (D-35): a client that deletes a key and
+    /// immediately <see cref="GetAsync"/>s it must see its own tombstone, not a stale
+    /// pre-delete value it happened to still be caught up on.
     /// </summary>
-    public Task<CacheResponse> DelAsync(string key, CancellationToken ct = default)
-        => SendAsync(Op.Del, key, null, 0, ct);
+    public async Task<CacheResponse> DelAsync(string key, CancellationToken ct = default)
+    {
+        var response = await SendAsync(Op.Del, key, null, 0, ct).ConfigureAwait(false);
+        RecordWrittenSeq(response.Seq);
+        return response;
+    }
 
     /// <summary>
-    /// Sends a <see cref="Op.Get"/> request and awaits its correlated response. See
-    /// <see cref="SetAsync"/>'s doc for why <c>Seq</c> is <c>0</c> here until Phase 5, where it
-    /// becomes the read-your-writes token rather than being ignored.
+    /// Sends a <see cref="Op.Get"/> request and awaits its correlated response, automatically
+    /// attaching this client's tracked <see cref="LastWrittenSeq"/> as the read-your-writes token
+    /// (RYW-01/D-36) -- the caller never passes a seq explicitly. The serving node's
+    /// <c>NodeServer</c> bounds how long it will wait for its own applied state to catch up to
+    /// this token before answering (RYW-02).
     /// </summary>
     public Task<CacheResponse> GetAsync(string key, CancellationToken ct = default)
-        => SendAsync(Op.Get, key, null, 0, ct);
+        => SendAsync(Op.Get, key, null, LastWrittenSeq, ct);
 
     /// <summary>
     /// Shared send path for all three ops (D-04/D-19). Registers the pending call **before**

@@ -57,6 +57,19 @@ public sealed class NodeServer
     public bool IsPrimary => _isPrimary;
 
     /// <summary>
+    /// Fixed, named bounded-wait timeout for a read-your-writes <see cref="Op.Get"/> (D-37/D-38,
+    /// RYW-02) -- <c>static readonly</c>, not <c>const</c>, for the same reason
+    /// <see cref="ReplicationSender.ReconnectDelay"/> is: <see cref="TimeSpan"/> has no
+    /// <c>const</c> form. 1000 ms implements D-38's "about a second": far above loopback
+    /// replication latency, so correct operation never trips it, yet low enough that a test
+    /// deliberately proving the timeout path costs the suite roughly one second. Fixed rather
+    /// than a per-call parameter because a configurable per-request consistency level is
+    /// CACHE-V2-02, deferred to v2 -- mirrors <see cref="ReplicationSender.ChannelCapacity"/>'s
+    /// named-constant convention (D-24).
+    /// </summary>
+    public static readonly TimeSpan ReadYourWritesTimeout = TimeSpan.FromMilliseconds(1000);
+
+    /// <summary>
     /// Exposes this node's own store so tests can pre-seed a Replica directly (proving a Replica
     /// GET reads its own store rather than a Primary-proxied value) and so Phase 3's replication
     /// sender can reach it.
@@ -259,7 +272,7 @@ public sealed class NodeServer
                                 await BeforeHandle(request, ct).ConfigureAwait(false);
                             }
 
-                            response = Handle(request);
+                            response = await HandleAsync(request, ct).ConfigureAwait(false);
                         }
                         catch (Exception)
                         {
@@ -307,6 +320,55 @@ public sealed class NodeServer
     }
 
     /// <summary>
+    /// Read-your-writes gate (RYW-02): the single awaitable wrapper around <see cref="Handle"/>.
+    /// A <see cref="Op.Get"/> carrying a nonzero read token (D-02's dual-purpose <c>Seq</c>
+    /// convention) waits, bounded by <see cref="ReadYourWritesTimeout"/>, for this node's
+    /// <see cref="KeyValueStore.LastAppliedSeq"/> to reach that token before <see cref="Handle"/>
+    /// runs -- so the subsequent synchronous read can never observe state older than the
+    /// client's own last-acked write. Every other request (including a <c>Seq == 0</c> Get)
+    /// falls straight through to <see cref="Handle"/> with no wait and no allocation -- guarding
+    /// on <c>request.Seq &gt; 0</c> here is deliberate even though
+    /// <see cref="KeyValueStore.WaitForAppliedSeqAsync"/> would return immediately for
+    /// <c>seq == 0</c>, because it makes the "a Seq == 0 Get never waits" invariant explicit in
+    /// code rather than implicit in the store's contract.
+    ///
+    /// <para>
+    /// A wait that times out answers <see cref="ResponseStatus.NotCaughtUp"/> (D-40: status,
+    /// never a thrown exception) -- the same inline-construction shape <see cref="Handle"/>
+    /// already uses for its <see cref="ResponseStatus.NotFound"/>/<see cref="ResponseStatus.NotPrimary"/>
+    /// branches. The <c>when (!ct.IsCancellationRequested)</c> exception filter is load-bearing:
+    /// a cancellation that came from the connection's own token is teardown, not a
+    /// read-your-writes timeout, and must keep propagating unchanged rather than being mapped to
+    /// <see cref="ResponseStatus.NotCaughtUp"/>.
+    /// </para>
+    /// <para>
+    /// Called from inside <see cref="HandleConnectionAsync"/>'s already-dispatched per-request
+    /// task (D-15), never from the frame-reading loop itself -- so this wait can never block
+    /// pipelining or the ordering of the inline replicated-apply fast path, which excludes
+    /// <see cref="Op.Get"/> and therefore never reaches this method.
+    /// </para>
+    /// </summary>
+    private async Task<CacheResponse?> HandleAsync(CacheRequest request, CancellationToken ct)
+    {
+        if (request.Op == Op.Get && request.Seq > 0)
+        {
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            linkedCts.CancelAfter(ReadYourWritesTimeout);
+
+            try
+            {
+                await _store.WaitForAppliedSeqAsync(request.Seq, linkedCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                return new CacheResponse(ResponseStatus.NotCaughtUp, null, 0, request.RequestId);
+            }
+        }
+
+        return Handle(request);
+    }
+
+    /// <summary>
     /// Op/role routing (RESEARCH.md Pattern 2). Two op-level checks -- <see cref="Op.Get"/>, then
     /// <see cref="Op.Hello"/> -- are both evaluated first, before the role check, and each is
     /// routed straight to its own handling rather than <see cref="KeyValueStore.ApplyLocal"/>/
@@ -315,6 +377,15 @@ public sealed class NodeServer
     /// Replica get rejected or routed to a replicated apply (D-13/D-14, A1); only after all three
     /// branches return does a Primary's Set/Del reach <see cref="KeyValueStore.ApplyLocal"/>.
     ///
+    /// <para>
+    /// Its <see cref="Op.Get"/> branch is now reached only after <see cref="HandleAsync"/>'s
+    /// bounded read-your-writes wait has either confirmed
+    /// <see cref="KeyValueStore.LastAppliedSeq"/> <c>&gt;=</c> <c>request.Seq</c> or the request
+    /// has already been answered <see cref="ResponseStatus.NotCaughtUp"/> (RYW-02) -- this method
+    /// itself remains synchronous and unaware of the wait. Pipelining (D-15) is unaffected: the
+    /// wait happens inside the already-dispatched per-request task, never in the frame-reading
+    /// loop, so a slow read-your-writes wait on one request never delays reading the next frame.
+    /// </para>
     /// <para>
     /// A <c>null</c> return means "this request intentionally gets no reply." The only producer
     /// of <c>null</c> is a replicated write (<c>Seq &gt; 0</c>, D-02's dual-purpose field) landing
