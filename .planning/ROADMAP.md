@@ -92,7 +92,7 @@ Plans:
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
-- [ ] 03-03-PLAN.md — `ReplicationSender`: bounded 256-capacity `Wait` channel, one producer + one sender task per replica, D-27 observability, `BeforeSend` seam, and the `Program.cs` bootstrap (REPL-01, REPL-02, REPL-03)
+- [x] 03-03-PLAN.md — `ReplicationSender`: bounded 256-capacity `Wait` channel, one producer + one sender task per replica, D-27 observability, `BeforeSend` seam, and the `Program.cs` bootstrap (REPL-01, REPL-02, REPL-03)
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
@@ -155,7 +155,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 |-------|----------------|--------|-----------|
 | 1. Wire Protocol & In-Memory Store | 2/2 | Complete   | 2026-12-13 |
 | 2. Node Listeners — Primary Writes & Local Reads | 3/3 | Complete   | 2026-12-13 |
-| 3. Replication & Backpressure | 2/5 | In Progress|  |
+| 3. Replication & Backpressure | 3/5 | In Progress|  |
 | 4. Convergence & Reconnect | 0/TBD | Not started | - |
 | 5. Read-Your-Writes | 0/TBD | Not started | - |
 | 6. Stress Testing, Documentation & Delivery | 0/TBD | Not started | - |
