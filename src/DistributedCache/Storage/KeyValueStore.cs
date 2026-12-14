@@ -282,12 +282,14 @@ public sealed class KeyValueStore
     /// <summary>
     /// Deterministic "this store has applied up to <paramref name="seq"/>" completion signal
     /// (D-26) -- the primitive Phase 3's socket tests await instead of <c>Task.Delay</c>, and
-    /// the one Phase 5's RYW-02 bounded read-wait is expected to reuse unmodified (no
-    /// node-server wiring for that reuse exists yet). Returns immediately if already caught up;
-    /// otherwise parks using the same check -&gt; snapshot -&gt; re-check -&gt; await ordering as
-    /// <see cref="FollowFromAsync"/> (RESEARCH.md Pitfall 2). Completes on a write applied via
-    /// either <see cref="ApplyLocal"/> or <see cref="ApplyReplicated"/>, since both route
-    /// through the shared <see cref="Apply"/> core that fires <see cref="_appliedSignal"/>.
+    /// the one <see cref="DistributedCache.Networking.NodeServer"/>'s <c>HandleAsync</c> awaits
+    /// on the <see cref="Protocol.Op.Get"/> path when a request carries a nonzero read token,
+    /// bounded by <see cref="DistributedCache.Networking.NodeServer.ReadYourWritesTimeout"/> --
+    /// reused unmodified by Phase 5 exactly as intended (RYW-02). Returns immediately if already
+    /// caught up; otherwise parks using the same check -&gt; snapshot -&gt; re-check -&gt; await
+    /// ordering as <see cref="FollowFromAsync"/> (RESEARCH.md Pitfall 2). Completes on a write
+    /// applied via either <see cref="ApplyLocal"/> or <see cref="ApplyReplicated"/>, since both
+    /// route through the shared <see cref="Apply"/> core that fires <see cref="_appliedSignal"/>.
     /// </summary>
     public async Task WaitForAppliedSeqAsync(long seq, CancellationToken ct)
     {
