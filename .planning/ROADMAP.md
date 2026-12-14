@@ -188,7 +188,7 @@ Plans:
 
 **Wave 2** *(blocked on Wave 1 — DESIGN.md names the stress fact by its exact method name)*
 
-- [ ] 06-03-PLAN.md — DESIGN.md: four open decisions in can/cannot-rely-on terms, the 5 designated tests, 9 deliberately-left-out items, awkward testing scenarios, exactly 2 with-more-time items, audited to 700-1,100 words (GUAR-01, DOC-02, TEST-01, TEST-02)
+- [x] 06-03-PLAN.md — DESIGN.md: four open decisions in can/cannot-rely-on terms, the 5 designated tests, 9 deliberately-left-out items, awkward testing scenarios, exactly 2 with-more-time items, audited to 700-1,100 words (GUAR-01, DOC-02, TEST-01, TEST-02)
 
 **Wave 3** *(blocked on Wave 2 — fresh-clone check requires every deliverable committed; also D-21 fixed-port serialization: its `dotnet test` run must not overlap 06-01's)*
 
@@ -206,4 +206,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 3. Replication & Backpressure | 5/5 | Complete   | 2026-12-14 |
 | 4. Convergence & Reconnect | 5/5 | Complete   | 2026-12-14 |
 | 5. Read-Your-Writes | 3/3 | Complete   | 2026-12-14 |
-| 6. Stress Testing, Documentation & Delivery | 2/4 | In Progress|  |
+| 6. Stress Testing, Documentation & Delivery | 3/4 | In Progress|  |
