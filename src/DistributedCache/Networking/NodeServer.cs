@@ -72,6 +72,31 @@ public sealed class NodeServer
     /// </summary>
     public Func<CacheRequest, CancellationToken, Task>? BeforeHandle { get; set; }
 
+    /// <summary>
+    /// Test-only seam for D-31: a point-in-time snapshot of this node's currently-tracked
+    /// accepted connections, so a reconnect test can close exactly one accepted connection (the
+    /// Primary's <c>ReplicationSender</c> socket) without calling <see cref="StopAsync"/> --
+    /// D-30 requires this node's listener and <see cref="KeyValueStore"/> to keep running so
+    /// <c>LastAppliedSeq</c> survives the outage. Mirrors <see cref="StopAsync"/>'s existing
+    /// snapshot-under-<c>_trackingLock</c>-then-close precedent, narrowed from "close them all"
+    /// to "hand them to the caller and let it pick one." Public, not internal: this assembly has
+    /// no <c>InternalsVisibleTo</c> for the test project, and <see cref="BeforeHandle"/> and
+    /// <see cref="Store"/> are the existing precedent for public test-only seams on this type.
+    /// The list is a point-in-time snapshot and the tracking list is never pruned, so entries for
+    /// connections that have already closed can still appear -- a caller that wants "the one
+    /// current replication connection" should capture the snapshot before inducing the fault.
+    /// </summary>
+    public IReadOnlyList<TcpClient> ActiveClientsSnapshot
+    {
+        get
+        {
+            lock (_trackingLock)
+            {
+                return new List<TcpClient>(_activeClients);
+            }
+        }
+    }
+
     public void Start()
     {
         _listener.Start();
@@ -271,13 +296,13 @@ public sealed class NodeServer
     }
 
     /// <summary>
-    /// Op/role routing (RESEARCH.md Pattern 2). <see cref="Op.Get"/> is checked first and routed
-    /// straight to <see cref="KeyValueStore.TryGetEntry"/> -- it must never reach
-    /// <see cref="KeyValueStore.ApplyLocal"/>/<c>ApplyReplicated</c>, both of which throw
-    /// <see cref="ArgumentOutOfRangeException"/> for <see cref="Op.Get"/> by design (Phase 1 D-09).
-    /// Only after that branch returns does a Replica get rejected or routed to a replicated apply
-    /// (D-13/D-14, A1); only after both branches return does a Primary's Set/Del reach
-    /// <see cref="KeyValueStore.ApplyLocal"/>.
+    /// Op/role routing (RESEARCH.md Pattern 2). Two op-level checks -- <see cref="Op.Get"/>, then
+    /// <see cref="Op.Hello"/> -- are both evaluated first, before the role check, and each is
+    /// routed straight to its own handling rather than <see cref="KeyValueStore.ApplyLocal"/>/
+    /// <c>ApplyReplicated</c>, both of which throw <see cref="ArgumentOutOfRangeException"/> for
+    /// non-write ops by design (Phase 1 D-09). Only after both of those branches return does a
+    /// Replica get rejected or routed to a replicated apply (D-13/D-14, A1); only after all three
+    /// branches return does a Primary's Set/Del reach <see cref="KeyValueStore.ApplyLocal"/>.
     ///
     /// <para>
     /// A <c>null</c> return means "this request intentionally gets no reply." The only producer
@@ -302,6 +327,18 @@ public sealed class NodeServer
             return _store.TryGetEntry(request.Key, out var entry)
                 ? new CacheResponse(ResponseStatus.Ok, entry.Value, entry.Seq, request.RequestId)
                 : new CacheResponse(ResponseStatus.NotFound, null, 0, request.RequestId);
+        }
+
+        if (request.Op == Op.Hello)
+        {
+            // CONV-01: the Primary's ReplicationSender sends this on every (re)connect attempt.
+            // Answerable regardless of _isPrimary -- in practice only a Replica ever receives it,
+            // since only the Primary dials out (D-20/D-22) -- so this branch must sit ahead of the
+            // role check below: a Replica must answer Hello rather than fall into that check and
+            // get ResponseStatus.NotPrimary. Hello must also never reach ApplyLocal/ApplyReplicated,
+            // both of which throw ArgumentOutOfRangeException for non-write ops. Unlike a
+            // replicated Set/Del, this always produces a reply rather than null.
+            return new CacheResponse(ResponseStatus.Ok, null, _store.LastAppliedSeq, request.RequestId);
         }
 
         if (!_isPrimary)
