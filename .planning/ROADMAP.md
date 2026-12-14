@@ -17,7 +17,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 2: Node Listeners — Primary Writes & Local Reads** - Primary and Replica nodes accept real TCP connections; Primary applies writes locally and acks immediately; every node serves GET from its own store (completed 2026-12-13)
 - [x] **Phase 3: Replication & Backpressure** - Primary replicates every write to both Replicas over persistent per-replica channels with bounded, isolated backpressure (completed 2026-12-14)
 - [x] **Phase 4: Convergence & Reconnect** - A disconnected replica that reconnects re-syncs to the Primary's current state via handshake-and-replay, tolerating idempotent re-delivery (gaps found 2026-12-14 — see 04-VERIFICATION.md) (completed 2026-12-14)
-- [ ] **Phase 5: Read-Your-Writes** - A client that writes to the Primary and immediately reads from any node never observes a state older than its own write, even under replication delay or a degraded replica
+- [x] **Phase 5: Read-Your-Writes** - A client that writes to the Primary and immediately reads from any node never observes a state older than its own write, even under replication delay or a degraded replica (completed 2026-12-14)
 - [ ] **Phase 6: Stress Testing, Documentation & Delivery** - Every guarantee is proven under concurrent/adversarial load, documented in DESIGN.md/README.md, and delivered via a clean build with real incremental commit history
 
 ## Phase Details
@@ -161,7 +161,7 @@ Plans:
 
 **Wave 3** *(blocked on Wave 2 completion — fixed-port D-21 serialization: two plans running `dotnet test` concurrently would collide on ports 15001-15003)*
 
-- [ ] 05-03-PLAN.md — RYW-03 degraded-replica proofs in two dedicated classes (severed connection via `ActiveClientsSnapshot`, fully stopped via `StopAsync`) + stale forward-reference comment sweep (RYW-03)
+- [x] 05-03-PLAN.md — RYW-03 degraded-replica proofs in two dedicated classes (severed connection via `ActiveClientsSnapshot`, fully stopped via `StopAsync`) + stale forward-reference comment sweep (RYW-03)
 
 ### Phase 6: Stress Testing, Documentation & Delivery
 
@@ -191,5 +191,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 2. Node Listeners — Primary Writes & Local Reads | 3/3 | Complete   | 2026-12-13 |
 | 3. Replication & Backpressure | 5/5 | Complete   | 2026-12-14 |
 | 4. Convergence & Reconnect | 5/5 | Complete   | 2026-12-14 |
-| 5. Read-Your-Writes | 2/3 | In Progress|  |
+| 5. Read-Your-Writes | 3/3 | Complete   | 2026-12-14 |
 | 6. Stress Testing, Documentation & Delivery | 0/TBD | Not started | - |
