@@ -132,3 +132,11 @@ This plan's `<verification>` section includes a `<human-check>` item: run `dotne
 ---
 *Phase: 04-convergence-reconnect*
 *Completed: 2026-12-14*
+
+## Self-Check: PASSED
+
+- FOUND: tests/DistributedCache.Tests/ReplicationReconnectTests.cs
+- FOUND: tests/DistributedCache.Tests/ReplicationRedeliveryTests.cs
+- FOUND commit: 1d448a8 (Task 1)
+- FOUND commit: 93513ab (Task 2)
+- FOUND commit: 2357b49 (Task 3)
