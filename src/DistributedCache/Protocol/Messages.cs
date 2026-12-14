@@ -32,6 +32,11 @@ public enum ResponseStatus
 {
     Ok,
     NotFound,
+
+    // Returned when a Get's read token (CacheRequest.Seq) did not reach this node's
+    // LastAppliedSeq within NodeServer.ReadYourWritesTimeout (RYW-02). The caller may retry, and
+    // the connection stays open -- this is a returned status rather than a thrown exception, by
+    // the same convention as NotFound and NotPrimary (D-40).
     NotCaughtUp,
     Error,
 
