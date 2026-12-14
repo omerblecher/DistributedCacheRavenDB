@@ -17,17 +17,22 @@ Console.WriteLine($"ReplicaC listening on 127.0.0.1:{replicaC.Port}");
 
 using var cts = new CancellationTokenSource();
 
-// Only the Primary creates ReplicationSenders (D-22: no reconnect loop, no replica-initiated
-// connection in this phase; Phase 4's CONV-01 handshake is where a replica first speaks first).
-// Both senders follow the Primary's own KeyValueStore -- its op log is what they replicate from.
+// Only the Primary creates ReplicationSenders -- Replicas remain pure listeners and never dial
+// out (D-20/D-22's connection direction is unchanged this phase). Each sender dials its replica
+// once eagerly here (so a bootstrap-time connect failure still propagates to this await), then
+// hands off to a supervisor that retries forever on ReplicationSender.ReconnectDelay and
+// re-handshakes via Op.Hello on every attempt (D-28/CONV-01). The Primary asks and the Replica
+// answers with its own LastAppliedSeq -- not "a replica speaks first" -- so the connection
+// direction locked in Phase 2/3 is unchanged. Both senders follow the Primary's own
+// KeyValueStore -- its op log is what they replicate from.
 var senderToB = new ReplicationSender(primary.Store, "ReplicaB");
 var senderToC = new ReplicationSender(primary.Store, "ReplicaC");
 
 await senderToB.StartAsync(NodePorts.ReplicaB, cts.Token);
 await senderToC.StartAsync(NodePorts.ReplicaC, cts.Token);
 
-Console.WriteLine($"Primary -> ReplicaB replication connected (channel capacity {ReplicationSender.ChannelCapacity})");
-Console.WriteLine($"Primary -> ReplicaC replication connected (channel capacity {ReplicationSender.ChannelCapacity})");
+Console.WriteLine($"Primary -> ReplicaB replication connected (channel capacity {ReplicationSender.ChannelCapacity}, reconnect delay {ReplicationSender.ReconnectDelay})");
+Console.WriteLine($"Primary -> ReplicaC replication connected (channel capacity {ReplicationSender.ChannelCapacity}, reconnect delay {ReplicationSender.ReconnectDelay})");
 
 var shutdown = new TaskCompletionSource();
 Console.CancelKeyPress += (_, e) =>

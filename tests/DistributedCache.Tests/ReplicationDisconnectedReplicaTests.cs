@@ -6,11 +6,16 @@ namespace DistributedCache.Tests;
 
 /// <summary>
 /// Proves D-23: a genuinely disconnected replica is handled by the exact same mechanism as a
-/// fully backpressured one, with no disconnect-specific branch anywhere -- the sender task exits
-/// permanently on a real socket error and nothing resumes draining, so the channel fills and the
-/// producer task parks on its own full channel, which is mechanically indistinguishable from
-/// <see cref="ReplicationBackpressureTests"/>'s deliberately-paused-sender facts (ROADMAP Phase 3
-/// success criterion 3's "disconnected or fully backpressured" phrasing).
+/// fully backpressured one, with no disconnect-specific branch anywhere -- one attempt's sender
+/// task ends on a real socket error and the supervisor added in Phase 4 (D-28) retries forever,
+/// but because this fact stops ReplicaB's entire listener every retry fails to connect, so
+/// nothing resumes draining for the duration of this fact and the channel fills exactly as
+/// before, with the producer task parking on its own full channel -- mechanically
+/// indistinguishable from <see cref="ReplicationBackpressureTests"/>'s deliberately-paused-sender
+/// facts (ROADMAP Phase 3 success criterion 3's "disconnected or fully backpressured" phrasing).
+/// This equivalence survived Phase 4's reconnect work rather than being invalidated by it; see
+/// <see cref="ReplicationReconnectTests"/> for the fact that proves the successful reconnect path
+/// this one does not exercise.
 ///
 /// <para>
 /// This fact lives in its own test class rather than as another fact on
@@ -46,8 +51,12 @@ public class ReplicationDisconnectedReplicaTests : IClassFixture<NodeClusterFixt
 
         // A real disconnect, not a simulated one: this closes replica B's listener and its
         // tracked connection sockets, so the Primary's next write on the replication socket fails
-        // for real. No deterministic pause hook is set anywhere in this fact -- the whole point
-        // is that no gate and no disconnect-specific code path is involved.
+        // for real. Stopping the WHOLE listener here is deliberate and is the opposite of
+        // ReplicationReconnectTests's D-30/D-31 narrow severance (closing exactly one accepted
+        // socket while the listener and store keep running) -- this fact wants a replica that
+        // genuinely cannot come back, that one wants a replica that can. No deterministic pause
+        // hook is set anywhere in this fact -- the whole point is that no gate and no
+        // disconnect-specific code path is involved.
         await _fixture.ReplicaB.StopAsync(TimeSpan.FromSeconds(2));
 
         var client = await _fixture.ConnectAsync(NodePorts.Primary);
@@ -102,9 +111,10 @@ public class ReplicationDisconnectedReplicaTests : IClassFixture<NodeClusterFixt
         // 6. Replica B really is stale.
         Assert.True(_fixture.ReplicaB.Store.LastAppliedSeq < lastSeq);
 
-        // No reconnect attempt is made for replica B here, and no convergence is asserted for
-        // it: there is no reconnect path in this phase by design (D-22). Phase 4's CONV-01 Hello
-        // handshake is where that behavior is added. The absence of a convergence assertion for
-        // ReplicaB above is intentional, not an oversight.
+        // Reconnect attempts ARE now made for replica B here, continuously at the ReconnectDelay
+        // cadence (D-28), and they all fail because the listener is gone -- which is why
+        // assertion 6 above (ReplicaB.Store.LastAppliedSeq < lastSeq) still holds and why the
+        // absence of a convergence assertion for ReplicaB above remains intentional, not an
+        // oversight. See ReplicationReconnectTests for the fact that proves the successful path.
     }
 }
