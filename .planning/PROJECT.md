@@ -14,6 +14,7 @@ A correct, defensible 3-node cache that satisfies the assignment's stated guaran
 
 - Primary accepts `SET`/`DEL`, applies locally, replicates to both replicas over TCP — Validated in Phase 3: Replication & Backpressure
 - Backpressure: nodes never accumulate unbounded pending messages in memory — Validated in Phase 3: Replication & Backpressure (bounded per-replica channel, capacity 256, `Wait` backpressure; a slow/disconnected replica cannot degrade the Primary, the other replica, or local reads)
+- Read-your-writes guarantee: a client that writes a key to the Primary and immediately reads it from any Replica never observes a state older than its write — Validated in Phase 5: Read-Your-Writes (automatic ratcheting read token on `CacheClient`, bounded wait against `KeyValueStore.WaitForAppliedSeqAsync` on the server, proven over real loopback sockets for the normal case, an injected-delay lagging replica, and both degraded-replica shapes — severed socket and fully-stopped listener)
 
 ### Active
 
@@ -22,7 +23,6 @@ A correct, defensible 3-node cache that satisfies the assignment's stated guaran
 - [ ] Any node (primary or replica) serves `GET` from its local in-memory store
 - [ ] Safe concurrent handling of simultaneous client reads and writes
 - [ ] Convergence: replica reconnect after a dropped primary→replica connection re-syncs to primary's state, tolerating re-delivery of already-applied messages (idempotent apply)
-- [ ] Read-your-writes guarantee: a client that writes a key to the Primary and immediately reads it from any Replica never observes a state older than its write
 - [ ] A minimal client class (no CLI/REPL) usable directly from tests
 - [ ] 3-5 meaningful behavioral tests (xUnit) covering happy path, concurrent cross-node access, and every guarantee claimed in DESIGN.md
 - [ ] README.md: build and test instructions
@@ -72,6 +72,7 @@ A correct, defensible 3-node cache that satisfies the assignment's stated guaran
 | Target lean ~400-600 lines over pushing toward the 1,500 ceiling | Assignment explicitly prefers defensible code over padded line count | Watch — `src/` at 1,432 lines after Phase 3 of 6 (up from 940 after Phase 2); 3 phases remain against the 1,500 ceiling |
 | Lock-free `ConcurrentDictionary`/`Interlocked` store design | Avoids a lock that could later get accidentally held across socket I/O | Revised (Phase 1) — code review found a real visibility race between concurrent `ApplyLocal` callers; fixed with one narrow lock scoped to pure in-memory allocate+publish, never held across I/O. See `01-REVIEW.md` CR-01. |
 | Per-replica bounded `Channel<T>` (capacity 256, `FullMode.Wait`) with a dedicated producer + sender task | Structurally isolates a slow/disconnected replica from the client-facing apply/ack path — no code-level reference from `NodeServer`/`KeyValueStore` to `ReplicationSender` | Validated (Phase 3) — confirmed by verifier via `grep -c "ReplicationSender"` returning 0 in both files; 52/52 tests pass including backpressure and disconnected-replica proofs |
+| Per-connection ratcheting read token (`CacheClient.LastWrittenSeq`) over a shared session object | A `CacheClient` is one TCP connection to one node; a session spanning Primary-write-then-Replica-read carries its token across the connection boundary explicitly via `RecordWrittenSeq` rather than a shared cross-connection session type — a deliberate v1 simplification | Validated (Phase 5) — 9/9 must-haves verified; 63/63 tests pass twice consecutively, including the normal case, an injected lagging-replica delay, a bounded `NotCaughtUp` timeout, and both degraded-replica shapes (severed socket, fully-stopped listener) |
 
 ## Evolution
 
@@ -91,4 +92,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-14 after Phase 3 completion*
+*Last updated: 2026-12-14 after Phase 5 completion*
