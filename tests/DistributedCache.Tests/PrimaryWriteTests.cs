@@ -43,8 +43,14 @@ public class PrimaryWriteTests : IClassFixture<NodeClusterFixture>
     }
 
     [Fact]
-    public async Task Set_OnPrimary_AcksWithoutAnyReplicaInvolvement()
+    public async Task Set_OnPrimary_AcksFromLocalApplyThenReplicasEventuallyConverge()
     {
+        // Renamed from the Phase 2 name `Set_OnPrimary_AcksWithoutAnyReplicaInvolvement` exactly
+        // as that fact's own comment predicted it would be once replication landed (Phase 3,
+        // 03-04): the ack still comes from local apply alone (PRIM-01 -- fire-and-forget
+        // replication, see 03-RESEARCH.md), but with the fixture's senders now live (plan
+        // 03-04), the write it describes does go on to converge on both Replicas rather than
+        // staying Primary-only forever.
         var client = await _fixture.ConnectAsync(NodePorts.Primary);
 
         var setResponse = await client.SetAsync("beta", "two");
@@ -53,11 +59,13 @@ public class PrimaryWriteTests : IClassFixture<NodeClusterFixture>
         Assert.True(setResponse.Seq > 0);
         Assert.Equal(setResponse.Seq, _fixture.Primary.Store.LastAppliedSeq);
 
-        // The "before any replica is contacted" half of PRIM-01 made observable: the ack
-        // returns with the write present only on the Primary. Replication arrives in Phase 3
-        // -- this assertion will be *replaced* there (replicas will then converge), not
-        // deleted silently; it asserts the Phase 2 boundary deliberately.
-        Assert.False(_fixture.ReplicaB.Store.TryGetEntry("beta", out _));
-        Assert.False(_fixture.ReplicaC.Store.TryGetEntry("beta", out _));
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await _fixture.ReplicaB.Store.WaitForAppliedSeqAsync(setResponse.Seq, cts.Token);
+        await _fixture.ReplicaC.Store.WaitForAppliedSeqAsync(setResponse.Seq, cts.Token);
+
+        Assert.True(_fixture.ReplicaB.Store.TryGetEntry("beta", out var entryB));
+        Assert.Equal("two", entryB.Value);
+        Assert.True(_fixture.ReplicaC.Store.TryGetEntry("beta", out var entryC));
+        Assert.Equal("two", entryC.Value);
     }
 }
