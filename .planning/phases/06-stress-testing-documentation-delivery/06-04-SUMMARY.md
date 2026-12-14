@@ -26,5 +26,5 @@ Pre-push review data gathered for the user:
 - `git diff --stat origin/main..HEAD`: 34 files changed, 4801 insertions(+), 46 deletions(-) — includes `.gitignore` (+5 lines, the PDF exclusion rule), `README.md`, `DESIGN.md`, `ConcurrentStressTests.cs`, and the Phase 5 read-your-writes source/test changes.
 - `git ls-files | grep -i pdf`: empty — no PDF tracked anywhere in the current tree.
 
-**Push decision:** _Pending — awaiting user response to the checkpoint presented in-session._
+**Push decision:** Pushed. User's verbatim instruction: "Add 05.PATTERNS.md, and then push it all." The untracked `.planning/phases/05-read-your-writes/05-PATTERNS.md` was committed first (`docs(05): add patterns reference for read-your-writes phase`), then `git push origin main` was executed. Result: `1dac994..b0f095a main -> main`. Pushed SHA: `b0f095ae7c53f53d8cf1b926c5e6d1ee30719020`. `git log --oneline origin/main..HEAD` is empty after the push — nothing left unpushed.
 
