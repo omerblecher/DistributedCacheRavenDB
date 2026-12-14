@@ -15,7 +15,10 @@ namespace DistributedCache.Tests;
 /// <see cref="ResponseStatus.NotPrimary"/>, and that the Primary itself still allocates its own
 /// seq regardless of what <c>Seq</c> a caller sends. Since plan 04-01, also proves CONV-01's
 /// answerer half: a Replica reports its own <c>LastAppliedSeq</c> in a Hello response's
-/// <c>Seq</c> field, without being rejected as <see cref="ResponseStatus.NotPrimary"/>.
+/// <c>Seq</c> field, without being rejected as <see cref="ResponseStatus.NotPrimary"/>. Since
+/// the 04-05 gap closure, the class also proves a Hello is answered regardless of the <c>Seq</c>
+/// it carries, because <c>HandleConnectionAsync</c> excludes <see cref="Op.Hello"/> from the
+/// inline-and-discard replicated-write path.
 /// Deliberately uses a raw <see cref="TcpClient"/> rather than a <c>CacheClient</c> -- these are
 /// white-box protocol facts that must send a nonzero <c>Seq</c> on a write (or a Hello, which no
 /// sanctioned <see cref="CacheClient"/> call can ever send). No <c>Task.Delay</c>/<c>Thread.Sleep</c>
@@ -192,6 +195,58 @@ public class NodeServerTests
             var activeClients = server.ActiveClientsSnapshot;
             Assert.Single(activeClients);
             Assert.True(activeClients[0].Connected);
+        }
+        finally
+        {
+            await server.StopAsync(TimeSpan.FromSeconds(2));
+        }
+    }
+
+    /// <summary>
+    /// Regresses VERIFICATION gap 1 / CR-02: before 04-05's fix, <c>HandleConnectionAsync</c>'s
+    /// inline fast-path routing condition matched a <see cref="Op.Hello"/> carrying a nonzero
+    /// <c>Seq</c>, computed <c>Handle</c>'s real (non-null) reply, and discarded it -- hanging
+    /// this fact's awaited read forever. Any raw-socket peer can send a Hello with a nonzero
+    /// <c>Seq</c> under this project's accepted no-authentication limitation (T-03-04); this fact
+    /// exploits that accepted limitation under test, it does not report it as a new gap. The
+    /// 5-second <see cref="CancellationTokenSource"/> below is a deadlock guard, not
+    /// synchronization -- the failure mode being regressed is a hang, so the guard is what makes
+    /// the red state observable at all rather than stalling the test run indefinitely.
+    /// </summary>
+    [Fact]
+    public async Task Hello_WithNonzeroSeqOnReplicaOverRawSocket_StillRepliesInsteadOfHanging()
+    {
+        var server = new NodeServer(isPrimary: false, new KeyValueStore(), NodePorts.ReplicaB);
+        server.Start();
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            server.Store.ApplyReplicated(Op.Set, "seeded", "v", seq: 7);
+
+            using var client = new TcpClient();
+            await client.ConnectAsync(IPAddress.Loopback, NodePorts.ReplicaB, cts.Token);
+            client.NoDelay = true;
+            var stream = client.GetStream();
+
+            // Seq: 5 is deliberately below the seeded watermark of 7 -- if the routing
+            // regression ever returns, this request would also be silently swallowed by
+            // ApplyReplicated's idempotency gate rather than erroring, the exact invisible
+            // failure mode this fact exists to prevent.
+            var request = new CacheRequest(Op.Hello, "", null, 5, 99);
+            await MessageFraming.WriteMessageAsync(stream, request, cts.Token);
+            var response = await MessageFraming.ReadMessageAsync<CacheResponse>(stream, cts.Token);
+
+            Assert.NotNull(response);
+            Assert.Equal(ResponseStatus.Ok, response!.Status);
+            Assert.Equal(7, response.Seq);
+            Assert.Equal(99, response.RequestId);
+
+            // The Hello must not have been mistaken for a replicated write.
+            Assert.Equal(7, server.Store.LastAppliedSeq);
+            Assert.False(server.Store.TryGetEntry("", out _));
+
+            Assert.True(client.Connected);
         }
         finally
         {

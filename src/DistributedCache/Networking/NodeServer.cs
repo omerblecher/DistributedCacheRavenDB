@@ -200,7 +200,7 @@ public sealed class NodeServer
                         break; // Clean EOF between messages -- peer closed, not an error.
                     }
 
-                    if (!_isPrimary && request.Op != Op.Get && request.Seq > 0)
+                    if (!_isPrimary && request.Op != Op.Get && request.Op != Op.Hello && request.Seq > 0)
                     {
                         // Ordering fix (found during 03-05's backpressure fact, Rule 1 auto-fix):
                         // a replicated write must be applied in the exact order the Primary's
@@ -213,10 +213,18 @@ public sealed class NodeServer
                         // earlier one's, letting LastAppliedSeq race ahead to a higher watermark
                         // before a lower-seq entry has actually published -- observed directly as
                         // a flaky "TryGetEntry returns false for an earlier key even though
-                        // LastAppliedSeq already passed its seq" failure. There is no response to
-                        // pipeline on this path anyway (Handle always returns null for Seq > 0),
-                        // so applying inline, synchronously, before reading the next frame costs
-                        // nothing and restores the guaranteed per-connection ordering.
+                        // LastAppliedSeq already passed its seq" failure. Op.Get and Op.Hello are
+                        // both excluded above, so this branch is reached only for a replicated
+                        // Set/Del, for which Handle returns null (CR-02 / VERIFICATION gap 1):
+                        // Op.Hello must never land here, because unlike a replicated Set/Del,
+                        // Handle always produces a real CacheResponse for a Hello (CONV-01) --
+                        // this inline branch has no path to deliver a response, so a Hello routed
+                        // here would have its reply computed and silently discarded, leaving its
+                        // caller waiting forever with no error and no log line. There is no
+                        // response to pipeline on this path (Handle returns null for a replicated
+                        // Set/Del specifically), so applying inline, synchronously, before reading
+                        // the next frame costs nothing and restores the guaranteed per-connection
+                        // ordering.
                         try
                         {
                             if (BeforeHandle is not null)
@@ -224,7 +232,10 @@ public sealed class NodeServer
                                 await BeforeHandle(request, ct).ConfigureAwait(false);
                             }
 
-                            Handle(request); // Always null here -- nothing to enqueue.
+                            // The condition above has already narrowed this path to a replicated
+                            // Set/Del (Op.Get and Op.Hello are both excluded), for which Handle
+                            // returns null -- nothing to enqueue.
+                            Handle(request);
                         }
                         catch (Exception)
                         {
@@ -309,7 +320,11 @@ public sealed class NodeServer
     /// of <c>null</c> is a replicated write (<c>Seq &gt; 0</c>, D-02's dual-purpose field) landing
     /// on a Replica connection -- the Primary's replication sender never reads that socket, so
     /// enqueueing an ack there would queue bytes nobody drains (A2 / REPL-03 / 03-RESEARCH.md
-    /// Pitfall 4).
+    /// Pitfall 4). <see cref="HandleConnectionAsync"/>'s inline fast-path routing condition
+    /// excludes both <see cref="Op.Get"/> and <see cref="Op.Hello"/> from the inline-and-discard
+    /// path, so every op whose result here is non-null reaches the per-connection response
+    /// channel -- this is the invariant that makes "always produces a reply" true end-to-end for
+    /// <see cref="Op.Hello"/>, not merely inside this method (CR-02 / VERIFICATION gap 1).
     /// </para>
     /// <para>
     /// Accepted v1 limitation (T-03-04): a caller that hand-crafts a <see cref="CacheRequest"/>
