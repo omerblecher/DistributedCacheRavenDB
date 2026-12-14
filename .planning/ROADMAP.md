@@ -130,7 +130,7 @@ Plans:
 
 **Wave 4** *(gap closure — blocked on Wave 3 completion; closes 04-VERIFICATION.md gap 2 / CR-01)*
 
-- [ ] 04-04-PLAN.md — Catch `ProtocolException` in `ReplicationSender`'s retry-forever supervisor so a malformed/oversized frame is retried instead of permanently killing the reconnect loop, plus a malformed-Hello regression fact (CONV-01, CONV-03)
+- [x] 04-04-PLAN.md — Catch `ProtocolException` in `ReplicationSender`'s retry-forever supervisor so a malformed/oversized frame is retried instead of permanently killing the reconnect loop, plus a malformed-Hello regression fact (CONV-01, CONV-03)
 
 **Wave 5** *(gap closure — blocked on Wave 4 completion; closes 04-VERIFICATION.md gap 1 / CR-02)*
 
@@ -177,6 +177,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 1. Wire Protocol & In-Memory Store | 2/2 | Complete   | 2026-12-13 |
 | 2. Node Listeners — Primary Writes & Local Reads | 3/3 | Complete   | 2026-12-13 |
 | 3. Replication & Backpressure | 5/5 | Complete   | 2026-12-14 |
-| 4. Convergence & Reconnect | 3/3 | Complete   | 2026-12-14 |
+| 4. Convergence & Reconnect | 4/5 | In Progress|  |
 | 5. Read-Your-Writes | 0/TBD | Not started | - |
 | 6. Stress Testing, Documentation & Delivery | 0/TBD | Not started | - |
