@@ -191,19 +191,7 @@ public sealed class NodeServer
                     {
                         request = await MessageFraming.ReadMessageAsync<CacheRequest>(stream, ct).ConfigureAwait(false);
                     }
-                    catch (EndOfStreamException)
-                    {
-                        break;
-                    }
-                    catch (IOException)
-                    {
-                        break;
-                    }
-                    catch (ObjectDisposedException)
-                    {
-                        break;
-                    }
-                    catch (ProtocolException)
+                    catch (Exception ex) when (ex is EndOfStreamException or IOException or ObjectDisposedException or ProtocolException)
                     {
                         break;
                     }
@@ -215,108 +203,122 @@ public sealed class NodeServer
 
                     if (!_isPrimary && request.Op != Op.Get && request.Op != Op.Hello && request.Seq > 0)
                     {
-                        // Ordering fix (found during 03-05's backpressure fact, Rule 1 auto-fix):
-                        // a replicated write must be applied in the exact order the Primary's
-                        // single sender task wrote it to this socket -- KeyValueStore.ApplyReplicated's
-                        // idempotency gate is documented as safe "only because the architecture
-                        // guarantees exactly one replication consumer applies in seq order per
-                        // node." Dispatching it to its own concurrent Task.Run like a pipelined
-                        // client request (D-15, below) breaks that guarantee: under a sustained
-                        // burst, the ThreadPool can run a later-dequeued op's handler before an
-                        // earlier one's, letting LastAppliedSeq race ahead to a higher watermark
-                        // before a lower-seq entry has actually published -- observed directly as
-                        // a flaky "TryGetEntry returns false for an earlier key even though
-                        // LastAppliedSeq already passed its seq" failure. Op.Get and Op.Hello are
-                        // both excluded above, so this branch is reached only for a replicated
-                        // Set/Del, for which Handle returns null (CR-02 / VERIFICATION gap 1):
-                        // Op.Hello must never land here, because unlike a replicated Set/Del,
-                        // Handle always produces a real CacheResponse for a Hello (CONV-01) --
-                        // this inline branch has no path to deliver a response, so a Hello routed
-                        // here would have its reply computed and silently discarded, leaving its
-                        // caller waiting forever with no error and no log line. There is no
-                        // response to pipeline on this path (Handle returns null for a replicated
-                        // Set/Del specifically), so applying inline, synchronously, before reading
-                        // the next frame costs nothing and restores the guaranteed per-connection
-                        // ordering.
-                        try
-                        {
-                            if (BeforeHandle is not null)
-                            {
-                                await BeforeHandle(request, ct).ConfigureAwait(false);
-                            }
-
-                            // The condition above has already narrowed this path to a replicated
-                            // Set/Del (Op.Get and Op.Hello are both excluded), for which Handle
-                            // returns null -- nothing to enqueue.
-                            Handle(request);
-                        }
-                        catch (Exception)
-                        {
-                            // No caller is waiting on this request (it has no response) --
-                            // swallow rather than tear down the connection over one bad op,
-                            // mirroring the fire-and-forget branch's own exception handling below.
-                        }
-
+                        // Replicated Set/Del: apply inline, in wire order -- see
+                        // ApplyReplicatedInlineAsync.
+                        await ApplyReplicatedInlineAsync(request, ct).ConfigureAwait(false);
                         continue;
                     }
 
-                    // D-15: dispatch to its own task and immediately loop back to read the next
-                    // frame -- never await the handler here, or pipelining is lost.
-                    _ = Task.Run(async () =>
-                    {
-                        CacheResponse? response;
-                        try
-                        {
-                            if (BeforeHandle is not null)
-                            {
-                                await BeforeHandle(request, ct).ConfigureAwait(false);
-                            }
-
-                            response = await HandleAsync(request, ct).ConfigureAwait(false);
-                        }
-                        catch (Exception)
-                        {
-                            // An unexpected exception in a fire-and-forget handler task must not
-                            // silently hang the caller awaiting this RequestId (D-16) -- every
-                            // request gets exactly one response.
-                            response = new CacheResponse(ResponseStatus.Error, null, 0, request.RequestId);
-                        }
-
-                        // A null response means Handle intentionally produced no reply (a
-                        // replicated apply -- see Handle's doc comment). Skip the enqueue
-                        // entirely: this channel is Channel.CreateUnbounded, and nobody will ever
-                        // read a reply nobody is waiting for.
-                        if (response is not null)
-                        {
-                            try
-                            {
-                                await responses.Writer.WriteAsync(response, ct).ConfigureAwait(false);
-                            }
-                            catch (ChannelClosedException)
-                            {
-                                // Connection already tearing down -- nothing to deliver to.
-                            }
-                        }
-                    }, ct);
+                    // D-15
+                    DispatchClientRequest(request, responses.Writer, ct);
                 }
             }
             finally
             {
+                Console.WriteLine($"[{DateTime.UtcNow:O}] NodeServer({(_isPrimary ? "primary" : "replica")}): connection closed.");
+
                 responses.Writer.TryComplete();
                 try
                 {
                     await writerTask.ConfigureAwait(false); // Flush already-queued responses.
                 }
-                catch (IOException)
+                catch (Exception ex) when (ex is IOException or ObjectDisposedException)
                 {
-                    // Peer gone -- nothing more to do.
-                }
-                catch (ObjectDisposedException)
-                {
-                    // Stream already closed -- nothing more to do.
+                    // Peer gone / stream already closed -- nothing more to do.
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Ordering fix (found during 03-05's backpressure fact, Rule 1 auto-fix): a replicated write
+    /// must be applied in the exact order the Primary's single sender task wrote it to this socket
+    /// -- KeyValueStore.ApplyReplicated's idempotency gate is documented as safe "only because the
+    /// architecture guarantees exactly one replication consumer applies in seq order per node."
+    /// Dispatching it to its own concurrent Task.Run like a pipelined client request (D-15, see
+    /// <see cref="DispatchClientRequest"/>) breaks that guarantee: under a sustained burst, the
+    /// ThreadPool can run a later-dequeued op's handler before an earlier one's, letting
+    /// LastAppliedSeq race ahead to a higher watermark before a lower-seq entry has actually
+    /// published -- observed directly as a flaky "TryGetEntry returns false for an earlier key
+    /// even though LastAppliedSeq already passed its seq" failure. Op.Get and Op.Hello are both
+    /// excluded by the caller's routing condition, so this method is reached only for a replicated
+    /// Set/Del, for which Handle returns null (CR-02 / VERIFICATION gap 1): Op.Hello must never
+    /// land here, because unlike a replicated Set/Del, Handle always produces a real
+    /// CacheResponse for a Hello (CONV-01) -- this inline path has no way to deliver a response,
+    /// so a Hello routed here would have its reply computed and silently discarded, leaving its
+    /// caller waiting forever with no error and no log line. There is no response to pipeline on
+    /// this path (Handle returns null for a replicated Set/Del specifically), so applying inline,
+    /// synchronously, before reading the next frame costs nothing and restores the guaranteed
+    /// per-connection ordering. Must be awaited inline before the next frame read -- see the call
+    /// site in <see cref="HandleConnectionAsync"/>.
+    /// </summary>
+    private async Task ApplyReplicatedInlineAsync(CacheRequest request, CancellationToken ct)
+    {
+        try
+        {
+            if (BeforeHandle is not null)
+            {
+                await BeforeHandle(request, ct).ConfigureAwait(false);
+            }
+
+            // The caller's condition has already narrowed this path to a replicated Set/Del
+            // (Op.Get and Op.Hello are both excluded), for which Handle returns null -- nothing
+            // to enqueue.
+            Handle(request);
+        }
+        catch (Exception ex)
+        {
+            // No caller is waiting on this request (it has no response) -- log and swallow
+            // rather than tear down the connection over one bad op, mirroring
+            // DispatchClientRequest's own exception handling.
+            Console.WriteLine($"[{DateTime.UtcNow:O}] NodeServer(replica): inline replicated apply failed for key '{request.Key}' seq {request.Seq}: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// D-15: dispatch to its own task and immediately return so the caller can loop back to read
+    /// the next frame -- never await the handler here, or pipelining is lost. Synchronous
+    /// (<c>void</c>) by design: the <c>_ = Task.Run(...)</c> below is fire-and-forget, so this
+    /// method itself never blocks the caller on the handler's completion.
+    /// </summary>
+    private void DispatchClientRequest(CacheRequest request, ChannelWriter<CacheResponse> responses, CancellationToken ct)
+    {
+        _ = Task.Run(async () =>
+        {
+            CacheResponse? response;
+            try
+            {
+                if (BeforeHandle is not null)
+                {
+                    await BeforeHandle(request, ct).ConfigureAwait(false);
+                }
+
+                response = await HandleAsync(request, ct).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // An unexpected exception in a fire-and-forget handler task must not
+                // silently hang the caller awaiting this RequestId (D-16) -- every
+                // request gets exactly one response.
+                response = new CacheResponse(ResponseStatus.Error, null, 0, request.RequestId);
+            }
+
+            // A null response means Handle intentionally produced no reply (a
+            // replicated apply -- see Handle's doc comment). Skip the enqueue
+            // entirely: this channel is Channel.CreateUnbounded, and nobody will ever
+            // read a reply nobody is waiting for.
+            if (response is not null)
+            {
+                try
+                {
+                    await responses.WriteAsync(response, ct).ConfigureAwait(false);
+                }
+                catch (ChannelClosedException)
+                {
+                    // Connection already tearing down -- nothing to deliver to.
+                }
+            }
+        }, ct);
     }
 
     /// <summary>
