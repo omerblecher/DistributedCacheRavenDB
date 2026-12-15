@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-13)
 Phase: 06
 Plan: Not started
 Status: Milestone complete
-Last activity: 2026-12-14
+Last activity: 2026-12-15 - Completed quick task 261215-nih: Fix DESIGN.md line-count accuracy, unify catch blocks with when-clauses and extract helper methods in NodeServer.HandleConnectionAsync and ReplicationSender.RunConnectionLoopAsync, add connection-drop logging and one targeted silent-catch log
 
 Progress: [██████████] 100% plans executed, verification pending gap closure
 
@@ -82,6 +82,7 @@ None yet.
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
 | 261213-ml5 | Replace hardcoded magic numbers in src/DistributedCache/Protocol/MessageFraming.cs (header size 4, split into 1+3 bytes) with named constants | 2026-12-13 | 0bd90b1 | [261213-ml5-replace-hardcoded-magic-numbers-in-src-d](./quick/261213-ml5-replace-hardcoded-magic-numbers-in-src-d/) |
+| 261215-nih | Fix DESIGN.md line-count accuracy, unify catch blocks with when-clauses and extract helper methods in NodeServer.HandleConnectionAsync and ReplicationSender.RunConnectionLoopAsync, add connection-drop logging and one targeted silent-catch log | 2026-12-15 | 1fc905c | [261215-nih-fix-design-md-line-count-accuracy-unify-](./quick/261215-nih-fix-design-md-line-count-accuracy-unify-/) |
 
 ## Deferred Items
 
