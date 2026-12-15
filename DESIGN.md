@@ -50,5 +50,5 @@ The genuinely awkward part was proving the backpressure claims deterministically
 
 ## What I'd change with more time
 
-- **Line budget.** `src/` sits at 1,904 lines against a stated ~400-600 target and ~1,500 ceiling. Most growth went into the reconnect/replay supervisor and read-your-writes bounded-wait path, plus the test-seam/observability surface added across later phases. A second pass would trim the observability surface to only what tests assert against.
+- **Line budget.** `src/` sits at 1,901 total lines (~831 lines of actual code; the rest is XML-doc rationale tracing each decision back to its REQ-ID/D-number) against a stated ~400-600 target and ~1,500 ceiling. Most growth went into the reconnect/replay supervisor and read-your-writes bounded-wait path, plus the test-seam/observability surface added across later phases. A second pass would trim the observability surface to only what tests assert against.
 - **REPL-V2-01.** Ack-based replication with a per-replica high-water mark is the single most load-bearing deferred item — it would let the replay log be pruned safely and turn replication lag from an inferred figure into a fact the Primary knows. This is the next thing I would build.
