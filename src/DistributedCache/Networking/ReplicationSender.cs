@@ -337,22 +337,9 @@ public sealed class ReplicationSender : IAsyncDisposable
             {
                 return; // Normal teardown -- not a fault, do not retry.
             }
-            catch (EndOfStreamException)
+            catch (Exception ex) when (ex is EndOfStreamException or IOException or SocketException or ObjectDisposedException)
             {
-                // EndOfStreamException : IOException -- must be caught ahead of the broader
-                // IOException clause below or it is unreachable.
-                attemptFailed = true;
-            }
-            catch (IOException)
-            {
-                attemptFailed = true;
-            }
-            catch (SocketException)
-            {
-                attemptFailed = true;
-            }
-            catch (ObjectDisposedException)
-            {
+                // Plain connection faults -- this attempt is over, retry.
                 attemptFailed = true;
             }
             catch (ProtocolException)
@@ -378,46 +365,8 @@ public sealed class ReplicationSender : IAsyncDisposable
             }
             finally
             {
-                if (attemptFailed)
-                {
-                    Interlocked.Exchange(ref _isConnectionFaulted, 1);
-
-                    // D-29: throttled -- only the first failure of an outage and then every
-                    // ReconnectLogInterval-th attempt, so a long outage does not spam stdout.
-                    var attempt = Interlocked.Read(ref _reconnectAttempts);
-                    if (attempt > 0 && attempt % ReconnectLogInterval == 1)
-                    {
-                        Console.WriteLine(
-                            $"[{DateTime.UtcNow:O}] ReplicationSender({_replicaName}): " +
-                            $"reconnect attempt {attempt} failed, retrying in {ReconnectDelay}.");
-                    }
-                }
-
-                attemptCts?.Cancel();
-                channel?.Writer.TryComplete();
-                tcpClient?.Close(); // Closure, not token cancellation, unblocks an in-flight write
-                                    // (dotnet/runtime#107209).
-
-                try
-                {
-                    var tasks = new List<Task>();
-                    if (producerTask is not null) tasks.Add(producerTask);
-                    if (senderTask is not null) tasks.Add(senderTask);
-
-                    if (tasks.Count > 0)
-                    {
-                        // Bounded, not lazy: a sender parked inside a test's never-completing
-                        // BeforeSend gate must not wedge the supervisor forever.
-                        await Task.WhenAny(Task.WhenAll(tasks), Task.Delay(TimeSpan.FromSeconds(2))).ConfigureAwait(false);
-                    }
-                }
-                catch (Exception)
-                {
-                    // Best-effort teardown -- swallow any exception from the drained tasks here.
-                }
-
+                await TeardownAttemptAsync(attemptFailed, tcpClient, channel, producerTask, senderTask, attemptCts).ConfigureAwait(false);
                 current = null;
-                attemptCts?.Dispose();
             }
 
             try
@@ -429,6 +378,63 @@ public sealed class ReplicationSender : IAsyncDisposable
                 return;
             }
         }
+    }
+
+    /// <summary>
+    /// Per-attempt teardown (D-29): records the fault flag and throttled log, cancels this
+    /// attempt's token, completes its channel, closes its socket to unblock an in-flight write,
+    /// bounded-drains the producer/sender tasks so a test's parked <see cref="BeforeSend"/> gate
+    /// cannot wedge the supervisor forever, and disposes the attempt's <see cref="CancellationTokenSource"/>.
+    /// Order is load-bearing -- cancel -&gt; complete -&gt; close -&gt; drain -&gt; dispose -- closing the
+    /// socket before draining is what unblocks the sender.
+    /// </summary>
+    private async Task TeardownAttemptAsync(
+        bool attemptFailed,
+        TcpClient? tcpClient,
+        Channel<ReplicatedOp>? channel,
+        Task? producerTask,
+        Task? senderTask,
+        CancellationTokenSource? attemptCts)
+    {
+        if (attemptFailed)
+        {
+            Interlocked.Exchange(ref _isConnectionFaulted, 1);
+
+            // D-29: throttled -- only the first failure of an outage and then every
+            // ReconnectLogInterval-th attempt, so a long outage does not spam stdout.
+            var attempt = Interlocked.Read(ref _reconnectAttempts);
+            if (attempt > 0 && attempt % ReconnectLogInterval == 1)
+            {
+                Console.WriteLine(
+                    $"[{DateTime.UtcNow:O}] ReplicationSender({_replicaName}): " +
+                    $"reconnect attempt {attempt} failed, retrying in {ReconnectDelay}.");
+            }
+        }
+
+        attemptCts?.Cancel();
+        channel?.Writer.TryComplete();
+        tcpClient?.Close(); // Closure, not token cancellation, unblocks an in-flight write
+                            // (dotnet/runtime#107209).
+
+        try
+        {
+            var tasks = new List<Task>();
+            if (producerTask is not null) tasks.Add(producerTask);
+            if (senderTask is not null) tasks.Add(senderTask);
+
+            if (tasks.Count > 0)
+            {
+                // Bounded, not lazy: a sender parked inside a test's never-completing
+                // BeforeSend gate must not wedge the supervisor forever.
+                await Task.WhenAny(Task.WhenAll(tasks), Task.Delay(TimeSpan.FromSeconds(2))).ConfigureAwait(false);
+            }
+        }
+        catch (Exception)
+        {
+            // Best-effort teardown -- swallow any exception from the drained tasks here.
+        }
+
+        attemptCts?.Dispose();
     }
 
     /// <summary>
