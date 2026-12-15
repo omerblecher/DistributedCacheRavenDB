@@ -233,24 +233,18 @@ public sealed class NodeServer
     /// <summary>
     /// Ordering fix (found during 03-05's backpressure fact, Rule 1 auto-fix): a replicated write
     /// must be applied in the exact order the Primary's single sender task wrote it to this socket
-    /// -- KeyValueStore.ApplyReplicated's idempotency gate is documented as safe "only because the
-    /// architecture guarantees exactly one replication consumer applies in seq order per node."
-    /// Dispatching it to its own concurrent Task.Run like a pipelined client request (D-15, see
+    /// -- KeyValueStore.ApplyReplicated's idempotency gate is safe "only because the architecture
+    /// guarantees exactly one replication consumer applies in seq order per node." Dispatching it
+    /// to its own concurrent Task.Run like a pipelined client request (D-15, see
     /// <see cref="DispatchClientRequest"/>) breaks that guarantee: under a sustained burst, the
-    /// ThreadPool can run a later-dequeued op's handler before an earlier one's, letting
-    /// LastAppliedSeq race ahead to a higher watermark before a lower-seq entry has actually
-    /// published -- observed directly as a flaky "TryGetEntry returns false for an earlier key
-    /// even though LastAppliedSeq already passed its seq" failure. Op.Get and Op.Hello are both
-    /// excluded by the caller's routing condition, so this method is reached only for a replicated
-    /// Set/Del, for which Handle returns null (CR-02 / VERIFICATION gap 1): Op.Hello must never
-    /// land here, because unlike a replicated Set/Del, Handle always produces a real
-    /// CacheResponse for a Hello (CONV-01) -- this inline path has no way to deliver a response,
-    /// so a Hello routed here would have its reply computed and silently discarded, leaving its
-    /// caller waiting forever with no error and no log line. There is no response to pipeline on
-    /// this path (Handle returns null for a replicated Set/Del specifically), so applying inline,
-    /// synchronously, before reading the next frame costs nothing and restores the guaranteed
-    /// per-connection ordering. Must be awaited inline before the next frame read -- see the call
-    /// site in <see cref="HandleConnectionAsync"/>.
+    /// ThreadPool can run a later-dequeued op before an earlier one, letting LastAppliedSeq race
+    /// ahead before a lower-seq entry has actually published -- observed as a flaky "TryGetEntry
+    /// returns false for an earlier key even though LastAppliedSeq already passed its seq"
+    /// failure. The caller's routing condition excludes Op.Get and Op.Hello, so this method is
+    /// reached only for a replicated Set/Del, for which Handle returns null (CR-02 / VERIFICATION
+    /// gap 1); unlike a replicated Set/Del, Handle always produces a real CacheResponse for a
+    /// Hello (CONV-01), which this inline path has no way to deliver. Must be awaited inline
+    /// before the next frame read -- see the call site in <see cref="HandleConnectionAsync"/>.
     /// </summary>
     private async Task ApplyReplicatedInlineAsync(CacheRequest request, CancellationToken ct)
     {

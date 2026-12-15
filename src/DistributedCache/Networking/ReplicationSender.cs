@@ -388,13 +388,8 @@ public sealed class ReplicationSender : IAsyncDisposable
     /// Order is load-bearing -- cancel -&gt; complete -&gt; close -&gt; drain -&gt; dispose -- closing the
     /// socket before draining is what unblocks the sender.
     /// </summary>
-    private async Task TeardownAttemptAsync(
-        bool attemptFailed,
-        TcpClient? tcpClient,
-        Channel<ReplicatedOp>? channel,
-        Task? producerTask,
-        Task? senderTask,
-        CancellationTokenSource? attemptCts)
+    private async Task TeardownAttemptAsync(bool attemptFailed, TcpClient? tcpClient, Channel<ReplicatedOp>? channel,
+        Task? producerTask, Task? senderTask, CancellationTokenSource? attemptCts)
     {
         if (attemptFailed)
         {
