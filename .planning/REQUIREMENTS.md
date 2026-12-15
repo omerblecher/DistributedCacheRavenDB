@@ -9,24 +9,24 @@ Requirements for the submitted assignment. Each maps to roadmap phases.
 
 ### Protocol & Framing
 
-- [ ] **PROTO-01**: Every socket in the system (client↔node and primary↔replica) reads and writes length-prefixed frames correctly, tolerating partial reads/writes and multi-message buffering (TCP has no message boundaries — never assume one send equals one receive)
-- [ ] **PROTO-02**: One shared message schema (e.g. `{Op, Key, Value, Seq}`) is reused across both client-facing and inter-node traffic
+- [x] **PROTO-01**: Every socket in the system (client↔node and primary↔replica) reads and writes length-prefixed frames correctly, tolerating partial reads/writes and multi-message buffering (TCP has no message boundaries — never assume one send equals one receive)
+- [x] **PROTO-02**: One shared message schema (e.g. `{Op, Key, Value, Seq}`) is reused across both client-facing and inter-node traffic
 
 ### Store & Concurrency
 
-- [ ] **STORE-01**: The in-memory key-value store handles concurrent `SET`/`DEL`/`GET` operations safely with no data races (no lock held across network I/O)
-- [ ] **STORE-02**: Every applied write is stamped with a primary-assigned, monotonically increasing sequence number, stored atomically alongside its value (single `(value, seq)` entry, not split state)
+- [x] **STORE-01**: The in-memory key-value store handles concurrent `SET`/`DEL`/`GET` operations safely with no data races (no lock held across network I/O)
+- [x] **STORE-02**: Every applied write is stamped with a primary-assigned, monotonically increasing sequence number, stored atomically alongside its value (single `(value, seq)` entry, not split state)
 
 ### Primary & Reads
 
-- [ ] **PRIM-01**: The Primary node accepts client connections and applies `SET`/`DEL` locally, acknowledging the client with the assigned sequence number immediately after local apply — it does not wait for replica acknowledgement
-- [ ] **PRIM-02**: Any node (Primary or either Replica) serves `GET` requests from its own local in-memory store
+- [x] **PRIM-01**: The Primary node accepts client connections and applies `SET`/`DEL` locally, acknowledging the client with the assigned sequence number immediately after local apply — it does not wait for replica acknowledgement
+- [x] **PRIM-02**: Any node (Primary or either Replica) serves `GET` requests from its own local in-memory store
 
 ### Replication & Backpressure
 
-- [ ] **REPL-01**: The Primary replicates every applied write to both Replicas over a persistent TCP stream, one per replica
-- [ ] **REPL-02**: Each replica has its own bounded, named-capacity replication channel using blocking (`Wait`) backpressure — a full channel pauses delivery to *that* replica only, and must never block the client's write-ack path, delivery to the *other* replica, or local reads on any node (per-replica isolation is what makes degraded-replica handling possible)
-- [ ] **REPL-03**: A disconnected or fully-backpressured replica cannot cause unbounded memory growth on the Primary
+- [x] **REPL-01**: The Primary replicates every applied write to both Replicas over a persistent TCP stream, one per replica
+- [x] **REPL-02**: Each replica has its own bounded, named-capacity replication channel using blocking (`Wait`) backpressure — a full channel pauses delivery to *that* replica only, and must never block the client's write-ack path, delivery to the *other* replica, or local reads on any node (per-replica isolation is what makes degraded-replica handling possible)
+- [x] **REPL-03**: A disconnected or fully-backpressured replica cannot cause unbounded memory growth on the Primary
 
 ### Convergence & Reconnect
 
@@ -36,9 +36,9 @@ Requirements for the submitted assignment. Each maps to roadmap phases.
 
 ### Read-Your-Writes
 
-- [ ] **RYW-01**: The client (test-facing `CacheClient`) tracks its own last-written sequence number and presents it as a read token on subsequent reads
-- [ ] **RYW-02**: A `GET` carrying a client's read token, served by any node, waits (bounded, with a timeout) until that node's `LastAppliedSeq` has caught up to the token before serving — guaranteeing the client never observes a state older than its own write
-- [ ] **RYW-03**: The Primary continues serving writes and reads normally even when one Replica is down or behind (graceful degraded-replica handling), relying on REPL-02's per-replica isolation
+- [x] **RYW-01**: The client (test-facing `CacheClient`) tracks its own last-written sequence number and presents it as a read token on subsequent reads
+- [x] **RYW-02**: A `GET` carrying a client's read token, served by any node, waits (bounded, with a timeout) until that node's `LastAppliedSeq` has caught up to the token before serving — guaranteeing the client never observes a state older than its own write
+- [x] **RYW-03**: The Primary continues serving writes and reads normally even when one Replica is down or behind (graceful degraded-replica handling), relying on REPL-02's per-replica isolation
 
 ### Stated Guarantees
 
@@ -112,21 +112,21 @@ Explicitly excluded. Documented to prevent scope creep against the ~400-600 line
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| PROTO-01 | Phase 1 | Pending |
-| PROTO-02 | Phase 1 | Pending |
-| STORE-01 | Phase 1 | Pending |
-| STORE-02 | Phase 1 | Pending |
-| PRIM-01 | Phase 2 | Pending |
-| PRIM-02 | Phase 2 | Pending |
-| REPL-01 | Phase 3 | Pending |
-| REPL-02 | Phase 3 | Pending |
-| REPL-03 | Phase 3 | Pending |
+| PROTO-01 | Phase 1 | Complete |
+| PROTO-02 | Phase 1 | Complete |
+| STORE-01 | Phase 1 | Complete |
+| STORE-02 | Phase 1 | Complete |
+| PRIM-01 | Phase 2 | Complete |
+| PRIM-02 | Phase 2 | Complete |
+| REPL-01 | Phase 3 | Complete |
+| REPL-02 | Phase 3 | Complete |
+| REPL-03 | Phase 3 | Complete |
 | CONV-01 | Phase 4 | Complete |
 | CONV-02 | Phase 4 | Complete |
 | CONV-03 | Phase 4 | Complete |
-| RYW-01 | Phase 5 | Pending |
-| RYW-02 | Phase 5 | Pending |
-| RYW-03 | Phase 5 | Pending |
+| RYW-01 | Phase 5 | Complete |
+| RYW-02 | Phase 5 | Complete |
+| RYW-03 | Phase 5 | Complete |
 | GUAR-01 | Phase 6 | Complete |
 | TEST-01 | Phase 6 | Complete |
 | TEST-02 | Phase 6 | Complete |
@@ -142,5 +142,5 @@ Explicitly excluded. Documented to prevent scope creep against the ~400-600 line
 
 ---
 *Requirements defined: 2026-12-13*
-*Last updated: 2026-12-13 after roadmap creation (traceability mapped to 6 phases)*
+*Last updated: 2026-12-15 after verifying all v1 requirements against the shipped implementation*
 </content>
